@@ -1,4 +1,5 @@
 import type { AlignDiff } from "./alignDiff.js";
+import { gitRepositoryDirectory } from "./gitRoot.js";
 import { runCommand } from "./cliEnv.js";
 
 export const MIN_INTERVAL_MINUTES = 5;
@@ -48,7 +49,8 @@ async function git(cwd: string, args: string[], signal?: AbortSignal, timeoutMs 
  */
 export async function checkGitBehind(folder: string, signal?: AbortSignal): Promise<GitBehind | undefined> {
   try {
-    const root = await git(folder, ["rev-parse", "--show-toplevel"], signal);
+    const start = (await gitRepositoryDirectory(folder)) || folder;
+    const root = await git(start, ["rev-parse", "--show-toplevel"], signal);
     const upstream = await git(root, ["rev-parse", "--abbrev-ref", "@{u}"], signal);
     await git(root, ["fetch", "--quiet"], signal, 90_000);
     const behind = Number.parseInt(await git(root, ["rev-list", "--count", "HEAD..@{u}"], signal), 10);

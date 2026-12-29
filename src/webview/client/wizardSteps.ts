@@ -1,8 +1,23 @@
 import { firstUserProblem } from "../../services/firstUserCheck.js";
+import {
+  classifyProjectName,
+  resolveAppwriteLocalDirectory,
+  resolveGitDirectory,
+  resolveProjectDirectory,
+} from "../../shared/projectPaths.js";
 import { resourceBlockReason } from "./formLogic.js";
 import type { WizardSession } from "./session.js";
 
-export type WizardScreen = "start" | "scan" | "project" | "appwrite" | "site" | "function" | "user" | "git" | "push";
+export type WizardScreen =
+  | "start"
+  | "scan"
+  | "project"
+  | "appwrite"
+  | "site"
+  | "function"
+  | "user"
+  | "git"
+  | "push";
 
 const TITLES: Record<WizardScreen, string> = {
   start: "Start",
@@ -19,7 +34,9 @@ const TITLES: Record<WizardScreen, string> = {
 export function wizardScreens(session: WizardSession): WizardScreen[] {
   if (session.form.intent === "add") {
     const screen = session.form.addKind === "function" ? "function" : "site";
-    return session.form.siteEnabled || session.form.functionEnabled ? [screen, "push"] : [screen];
+    return session.form.siteEnabled || session.form.functionEnabled
+      ? [screen, "push"]
+      : [screen];
   }
   if (session.form.intent === "import") {
     return ["start", "project", "scan"];
@@ -60,14 +77,20 @@ export function usesAppwrite(session: WizardSession): boolean {
   if (session.form.intent !== "create") {
     return false;
   }
-  return session.form.source === "appwrite" || (session.form.source === "scratch" && session.form.useAppwrite);
+  return (
+    session.form.source === "appwrite" ||
+    (session.form.source === "scratch" && session.form.useAppwrite)
+  );
 }
 
 export function wizardTitle(screen: WizardScreen): string {
   return TITLES[screen];
 }
 
-export function stepReason(session: WizardSession, screen: WizardScreen): string {
+export function stepReason(
+  session: WizardSession,
+  screen: WizardScreen,
+): string {
   if (session.phase === "loading") {
     return "Loading wizard…";
   }
@@ -78,7 +101,9 @@ export function stepReason(session: WizardSession, screen: WizardScreen): string
     if (!session.form.rootFolder.trim()) {
       return "Choose the folder of the existing project.";
     }
-    return session.validation?.code === "ok" ? "" : session.validation?.message || "Checking the folder…";
+    return session.validation?.code === "ok"
+      ? ""
+      : session.validation?.message || "Checking the folder…";
   }
   if (screen === "scan" && session.importMode === "scan") {
     const found = session.found;
@@ -88,7 +113,11 @@ export function stepReason(session: WizardSession, screen: WizardScreen): string
     if (session.importState.status === "busy") {
       return "Adding the projects…";
     }
-    return session.selected.length === 0 ? (found.projects.length === 0 ? "No projects were found in this folder." : "Tick at least one project.") : "";
+    return session.selected.length === 0
+      ? found.projects.length === 0
+        ? "No projects were found in this folder."
+        : "Tick at least one project."
+      : "";
   }
   if (screen === "scan") {
     const scan = session.scan;
@@ -107,7 +136,10 @@ export function stepReason(session: WizardSession, screen: WizardScreen): string
     if (!session.form.rootFolder.trim()) {
       return "Choose a parent folder.";
     }
-    if (!session.validation || !["ok", "exists-empty", "exists"].includes(session.validation.code)) {
+    if (
+      !session.validation ||
+      !["ok", "exists-empty", "exists"].includes(session.validation.code)
+    ) {
       return session.validation?.message || "Check the project name.";
     }
     return "";
@@ -122,11 +154,28 @@ export function stepReason(session: WizardSession, screen: WizardScreen): string
     if (session.form.appwriteMode === "new" && !session.form.organizationId) {
       return "Choose an Appwrite organization.";
     }
-    if (session.form.appwriteMode === "new" && !session.form.appwriteProjectName.trim()) {
+    if (
+      session.form.appwriteMode === "new" &&
+      !session.form.appwriteProjectName.trim()
+    ) {
       return "Enter a name for the Appwrite project.";
     }
-    if (session.form.appwriteMode === "existing" && (!session.form.existingProjectId || !projectEndpoint(session))) {
+    if (
+      session.form.appwriteMode === "existing" &&
+      (!session.form.existingProjectId || !projectEndpoint(session))
+    ) {
       return "Choose an existing Appwrite project.";
+    }
+    const base = appwriteProjectBase(session);
+    if (!base) {
+      return "Choose a project folder first.";
+    }
+    try {
+      resolveAppwriteLocalDirectory(base, session.form.appwriteLocalFolder);
+    } catch (error) {
+      return error instanceof Error
+        ? error.message
+        : "Enter a valid folder inside the project.";
     }
     return "";
   }
@@ -136,20 +185,27 @@ export function stepReason(session: WizardSession, screen: WizardScreen): string
       return reason;
     }
     if (session.form.intent === "add") {
-      const enabled = screen === "site" ? session.form.siteEnabled : session.form.functionEnabled;
+      const enabled =
+        screen === "site"
+          ? session.form.siteEnabled
+          : session.form.functionEnabled;
       if (!enabled) {
-        return screen === "site" ? "Choose yes to add a site." : "Choose yes to add a function.";
+        return screen === "site"
+          ? "Choose yes to add a site."
+          : "Choose yes to add a function.";
       }
     }
     return "";
   }
   if (screen === "user") {
-    return session.form.userEnabled ? firstUserProblem({
-      name: session.form.userName,
-      email: session.form.userEmail,
-      generatePassword: session.form.userGeneratePassword,
-      password: session.userPassword,
-    }) : "";
+    return session.form.userEnabled
+      ? firstUserProblem({
+          name: session.form.userName,
+          email: session.form.userEmail,
+          generatePassword: session.form.userGeneratePassword,
+          password: session.userPassword,
+        })
+      : "";
   }
   if (screen === "push") {
     return "";
@@ -163,8 +219,21 @@ export function stepReason(session: WizardSession, screen: WizardScreen): string
   if (session.form.gitMode === "clone" && !session.form.remoteUrl.trim()) {
     return "Enter a clone URL.";
   }
-  if (session.form.gitMode !== "clone" && (!session.form.gitOwner || !session.form.repoName)) {
+  if (
+    session.form.gitMode !== "clone" &&
+    (!session.form.gitOwner || !session.form.repoName)
+  ) {
     return "Enter an owner and a repository name.";
+  }
+  const base = appwriteProjectBase(session);
+  if (base) {
+    try {
+      resolveGitDirectory(base, session.form.gitRepositoryFolder);
+    } catch (error) {
+      return error instanceof Error
+        ? error.message
+        : "Enter a valid repository folder relative to the project.";
+    }
   }
   return "";
 }
@@ -177,8 +246,29 @@ export function githubReady(session: WizardSession): boolean {
   return session.github.installed && session.github.loggedIn;
 }
 
-
 function projectEndpoint(session: WizardSession): string {
-  const project = session.appwrite.projects.find((item) => item.id === session.form.existingProjectId);
-  return project?.endpoint || session.presetEndpoint || session.appwrite.endpoint;
+  const project = session.appwrite.projects.find(
+    (item) => item.id === session.form.existingProjectId,
+  );
+  return (
+    project?.endpoint || session.presetEndpoint || session.appwrite.endpoint
+  );
+}
+
+function appwriteProjectBase(session: WizardSession): string {
+  const root = session.form.rootFolder.trim();
+  if (!root) {
+    return "";
+  }
+  if (session.form.intent === "add") {
+    return root;
+  }
+  if (classifyProjectName(session.form.projectName) !== "ok") {
+    return root;
+  }
+  try {
+    return resolveProjectDirectory(root, session.form.projectName);
+  } catch {
+    return root;
+  }
 }

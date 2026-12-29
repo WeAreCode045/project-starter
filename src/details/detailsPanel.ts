@@ -1,32 +1,136 @@
 import { SharedTab } from "../shell/sharedTab.js";
 import { randomBytes } from "node:crypto";
 import * as vscode from "vscode";
-import { createAppwriteProject, loadAppwriteSnapshot } from "../services/appwriteService.js";
-import { cloneRepository, configureGitRepository } from "../services/gitService.js";
-import { applyPush, compareEnv, isEnvFileName, listRemoteVariables, planPull, planPush, parseEnv, writePull, type EnvScope } from "../services/envVars.js";
+import {
+  createAppwriteProject,
+  finalizeLocalAppwriteConfig,
+  loadAppwriteSnapshot,
+} from "../services/appwriteService.js";
+import {
+  cloneRepository,
+  configureGitRepository,
+} from "../services/gitService.js";
+import {
+  applyPush,
+  compareEnv,
+  isEnvFileName,
+  listRemoteVariables,
+  planPull,
+  planPush,
+  parseEnv,
+  writePull,
+  type EnvScope,
+} from "../services/envVars.js";
 import { formatCommandError } from "../services/errors.js";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { scanProjectFolder } from "../services/projectScan.js";
+import { assertGitRepository } from "../services/gitRoot.js";
+import { findProjects, scanProjectFolder } from "../services/projectScan.js";
+import {
+  appwriteLocalFolderFromPick,
+  gitFolderFromPick,
+  resolveAppwriteLocalDirectory,
+  resolveGitDirectory,
+} from "../services/validation.js";
+import { mkdir } from "node:fs/promises";
 import { readGitRemote } from "../sidebar/projectTree.js";
-import { appwriteConsoleUrl, appwriteResourceUrl, githubWebUrl } from "./externalLinks.js";
-import { readProjectSettings, updateGitSettings, updateProjectName, updateResourceSettings } from "../sidebar/projectConfig.js";
+import {
+  appwriteConsoleUrl,
+  appwriteResourceUrl,
+  githubWebUrl,
+} from "./externalLinks.js";
+import {
+  readProjectSettings,
+  updateGitSettings,
+  updateProjectName,
+  updateResourceSettings,
+} from "../sidebar/projectConfig.js";
 import { checkGitBehind, pullFastForward } from "../services/changeCheck.js";
-import { applyAlignState, loadAlignState, readAlignActions, renderAlign, renderAlignMessage, type AlignState } from "./alignPanel.js";
-import { getAlertPrefs, isNonAppwrite, minutes, saveAlertPrefs, type ConfigAlert } from "../services/projectFlags.js";
-import { renderDetails, renderDomains, renderResourceList } from "./detailsView.js";
+import {
+  applyAlignState,
+  loadAlignState,
+  readAlignActions,
+  renderAlign,
+  renderAlignMessage,
+  type AlignState,
+} from "./alignPanel.js";
+import {
+  getAlertPrefs,
+  isNonAppwrite,
+  minutes,
+  saveAlertPrefs,
+  type ConfigAlert,
+} from "../services/projectFlags.js";
+import {
+  renderDetails,
+  renderDomains,
+  renderResourceList,
+} from "./detailsView.js";
 import { removeParts } from "../services/projectRemove.js";
 import { windowStatus } from "../services/windowRegistry.js";
-import { listRemoteResources, pullResource, pushResource } from "../services/resourceSync.js";
-import { addSiteDomain, listSiteDomains, normalizeDomain, removeSiteDomain } from "../services/siteDomains.js";
+import {
+  listRemoteResources,
+  pullResource,
+  pushResource,
+} from "../services/resourceSync.js";
+import {
+  addSiteDomain,
+  listSiteDomains,
+  normalizeDomain,
+  removeSiteDomain,
+} from "../services/siteDomains.js";
 import { setNoindex } from "../services/siteSeo.js";
 import { executeAlign } from "../services/alignApply.js";
 import type { AlignAction, AlignDiff } from "../services/alignDiff.js";
-import { bucketModel, databaseModel, diffsForIds, overviewRows } from "../services/schemaModel.js";
-import { renderDrill, renderOverview, renderSchemaFailure, renderSchemaMessage, type SchemaScope } from "./schemaView.js";
+import {
+  bucketModel,
+  databaseModel,
+  diffsForIds,
+  overviewRows,
+} from "../services/schemaModel.js";
+import {
+  renderDrill,
+  renderOverview,
+  renderSchemaFailure,
+  renderSchemaMessage,
+  type SchemaScope,
+} from "./schemaView.js";
 
-type DetailsMode = { kind: "project"; projectPath: string } | { kind: "resource"; projectPath: string; group: "sites" | "functions"; id: string };
+type DetailsMode =
+  | { kind: "project"; projectPath: string }
+  | {
+      kind: "resource";
+      projectPath: string;
+      group: "sites" | "functions";
+      id: string;
+    };
 type View = DetailsMode | { kind: "align"; projectPath: string };
+
+type RememberedProject = {
+  name: string;
+  path: string;
+  projectId: string;
+  endpoint: string;
+  organizationId: string;
+};
+
+let rememberCreatedProject:
+  | ((project: RememberedProject) => Promise<void>)
+  | undefined;
+let saveProjectGitFolder:
+  | ((projectPath: string, folder: string) => Promise<void>)
+  | undefined;
+
+async function registerLinkedAppwriteProject(
+  parentPath: string,
+  appwritePath: string,
+  project: Omit<RememberedProject, "path">,
+): Promise<void> {
+  if (appwritePath === parentPath || !rememberCreatedProject) {
+    return;
+  }
+  await rememberCreatedProject({ ...project, path: appwritePath });
+}
 
 export class DetailsPanel {
   private static current: DetailsPanel | undefined;
@@ -35,10 +139,20 @@ export class DetailsPanel {
   private returnTo: DetailsMode = { kind: "project", projectPath: "" };
   private alignState: AlignState = { local: {}, remote: {}, diffs: [] };
   private generation = 0;
-  private schema: { projectPath: string; state?: AlignState | undefined; error?: string | undefined; loading: boolean; database?: string | undefined; bucket?: string | undefined; failure?: { scope: SchemaScope; text: string } | undefined } = { projectPath: "", loading: false };
+  private schema: {
+    projectPath: string;
+    state?: AlignState | undefined;
+    error?: string | undefined;
+    loading: boolean;
+    database?: string | undefined;
+    bucket?: string | undefined;
+    failure?: { scope: SchemaScope; text: string } | undefined;
+  } = { projectPath: "", loading: false };
   private onChanged: () => void = () => undefined;
-
-  private constructor(private readonly panel: vscode.WebviewPanel, private readonly nonce: string) {
+  private constructor(
+    private readonly panel: vscode.WebviewPanel,
+    private readonly nonce: string,
+  ) {
     this.panel.onDidDispose(() => {
       if (DetailsPanel.current === this) {
         DetailsPanel.current = undefined;
@@ -49,23 +163,42 @@ export class DetailsPanel {
     });
   }
 
-  static async show(view: View, onChanged: () => void): Promise<void> {
+  static async show(
+    view: View,
+    onChanged: () => void,
+    rememberProject?: (project: RememberedProject) => Promise<void>,
+    saveGitFolder?: (projectPath: string, folder: string) => Promise<void>,
+  ): Promise<void> {
     if (!DetailsPanel.current) {
       const panel = SharedTab.open("Project details");
-      DetailsPanel.current = new DetailsPanel(panel, randomBytes(16).toString("base64"));
+      DetailsPanel.current = new DetailsPanel(
+        panel,
+        randomBytes(16).toString("base64"),
+      );
     }
     DetailsPanel.current.onChanged = onChanged;
+    rememberCreatedProject = rememberProject;
+    saveProjectGitFolder = saveGitFolder;
     await DetailsPanel.current.open(view);
   }
 
   /** Called after a site or function was deleted: leave its details page if it is open. */
-  static resourceDeleted(projectPath: string, group: "sites" | "functions", id: string): void {
+  static resourceDeleted(
+    projectPath: string,
+    group: "sites" | "functions",
+    id: string,
+  ): void {
     const panel = DetailsPanel.current;
     if (!panel) {
       return;
     }
     const view = panel.view;
-    if (view.kind === "resource" && view.projectPath === projectPath && view.group === group && view.id === id) {
+    if (
+      view.kind === "resource" &&
+      view.projectPath === projectPath &&
+      view.group === group &&
+      view.id === id
+    ) {
       void panel.open({ kind: "project", projectPath });
     } else if (view.projectPath === projectPath) {
       void panel.paint();
@@ -73,13 +206,24 @@ export class DetailsPanel {
   }
 
   private async open(view: View): Promise<void> {
-    if (view.kind === "align" && !(this.view.kind === "align" && this.view.projectPath === view.projectPath)) {
-      this.returnTo = this.view.kind !== "align" && this.view.projectPath === view.projectPath
-        ? this.view
-        : { kind: "project", projectPath: view.projectPath };
+    if (
+      view.kind === "align" &&
+      !(
+        this.view.kind === "align" && this.view.projectPath === view.projectPath
+      )
+    ) {
+      this.returnTo =
+        this.view.kind !== "align" && this.view.projectPath === view.projectPath
+          ? this.view
+          : { kind: "project", projectPath: view.projectPath };
     }
     this.view = view;
-    this.panel.title = view.kind === "align" ? "Align Appwrite config" : view.kind === "project" ? "Project details" : "Resource details";
+    this.panel.title =
+      view.kind === "align"
+        ? "Align Appwrite config"
+        : view.kind === "project"
+          ? "Project details"
+          : "Resource details";
     this.panel.reveal();
     await this.paint();
   }
@@ -89,19 +233,34 @@ export class DetailsPanel {
     const view = this.view;
     if (view.kind === "align") {
       try {
-        await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: "Comparing Appwrite config" }, async () => {
-          this.alignState = await loadAlignState(view.projectPath);
-        });
+        await vscode.window.withProgress(
+          {
+            location: vscode.ProgressLocation.Notification,
+            title: "Comparing Appwrite config",
+          },
+          async () => {
+            this.alignState = await loadAlignState(view.projectPath);
+          },
+        );
         if (generation !== this.generation) {
           return;
         }
-        this.panel.webview.html = renderAlign(this.alignState.diffs, this.nonce, this.panel.webview);
+        this.panel.webview.html = renderAlign(
+          this.alignState.diffs,
+          this.nonce,
+          this.panel.webview,
+        );
       } catch (error) {
         if (generation !== this.generation) {
           return;
         }
-        const text = error instanceof Error ? error.message : "Comparison failed.";
-        this.panel.webview.html = renderAlignMessage(text, this.nonce, this.panel.webview);
+        const text =
+          error instanceof Error ? error.message : "Comparison failed.";
+        this.panel.webview.html = renderAlignMessage(
+          text,
+          this.nonce,
+          this.panel.webview,
+        );
         void vscode.window.showErrorMessage(text);
       }
       return;
@@ -118,7 +277,10 @@ export class DetailsPanel {
     const navigation = readNavigation(message);
     if (navigation === "openWindow") {
       if (view.projectPath) {
-        await vscode.commands.executeCommand("projectCreator.openProject", view.projectPath);
+        await vscode.commands.executeCommand(
+          "projectCreator.openProject",
+          view.projectPath,
+        );
       }
       return;
     }
@@ -136,20 +298,49 @@ export class DetailsPanel {
       await this.onAlignMessage(message);
       return;
     }
-    if (navigation && typeof navigation === "object" && navigation.type === "openResource") {
-      await this.open({ kind: "resource", projectPath: view.projectPath, group: navigation.group, id: navigation.id });
+    if (
+      navigation &&
+      typeof navigation === "object" &&
+      navigation.type === "openResource"
+    ) {
+      await this.open({
+        kind: "resource",
+        projectPath: view.projectPath,
+        group: navigation.group,
+        id: navigation.id,
+      });
       return;
     }
-    if (navigation && typeof navigation === "object" && navigation.type === "delete") {
-      await vscode.commands.executeCommand("projectCreator.deleteResource", { projectPath: view.projectPath, group: navigation.group, id: navigation.id });
+    if (
+      navigation &&
+      typeof navigation === "object" &&
+      navigation.type === "delete"
+    ) {
+      await vscode.commands.executeCommand("projectCreator.deleteResource", {
+        projectPath: view.projectPath,
+        group: navigation.group,
+        id: navigation.id,
+      });
       return;
     }
-    if (navigation && typeof navigation === "object" && navigation.type === "add") {
-      const command = navigation.kind === "function" ? "projectCreator.addFunction" : "projectCreator.addSite";
-      await vscode.commands.executeCommand(command, { projectPath: view.projectPath });
+    if (
+      navigation &&
+      typeof navigation === "object" &&
+      navigation.type === "add"
+    ) {
+      const command =
+        navigation.kind === "function"
+          ? "projectCreator.addFunction"
+          : "projectCreator.addSite";
+      await vscode.commands.executeCommand(command, {
+        projectPath: view.projectPath,
+      });
       return;
     }
-    const request = message && typeof message === "object" ? message as Record<string, unknown> : {};
+    const request =
+      message && typeof message === "object"
+        ? (message as Record<string, unknown>)
+        : {};
     if (typeof request.type === "string" && request.type.startsWith("schema")) {
       await this.onSchema(view, request);
       return;
@@ -158,26 +349,65 @@ export class DetailsPanel {
       await this.openConsole(view, request);
       return;
     }
-    if ((request.type === "domainsReady" || request.type === "domainsRefresh") && view.kind === "resource" && view.group === "sites") {
-      void this.panel.webview.postMessage({ type: "domainsHtml", html: renderDomains("Loading…") });
+    if (
+      (request.type === "domainsReady" || request.type === "domainsRefresh") &&
+      view.kind === "resource" &&
+      view.group === "sites"
+    ) {
+      void this.panel.webview.postMessage({
+        type: "domainsHtml",
+        html: renderDomains("Loading…"),
+      });
       try {
-        void this.panel.webview.postMessage({ type: "domainsHtml", html: renderDomains(await listSiteDomains(view.projectPath, view.id)) });
+        void this.panel.webview.postMessage({
+          type: "domainsHtml",
+          html: renderDomains(await listSiteDomains(view.projectPath, view.id)),
+        });
       } catch (error) {
-        void this.panel.webview.postMessage({ type: "domainsHtml", html: renderDomains(`Could not read the domains: ${formatCommandError(error)}`) });
+        void this.panel.webview.postMessage({
+          type: "domainsHtml",
+          html: renderDomains(
+            `Could not read the domains: ${formatCommandError(error)}`,
+          ),
+        });
       }
       return;
     }
-    if (request.type === "addDomain" && view.kind === "resource" && view.group === "sites") {
+    if (
+      request.type === "addDomain" &&
+      view.kind === "resource" &&
+      view.group === "sites"
+    ) {
       try {
-        await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: "Adding the domain" }, () => addSiteDomain(view.projectPath, view.id, typeof request.domain === "string" ? request.domain : ""));
-        void vscode.window.showInformationMessage("Domain added. Point its DNS at Appwrite so it can be verified; its status is shown in the list.");
-        void this.panel.webview.postMessage({ type: "domainsHtml", html: renderDomains(await listSiteDomains(view.projectPath, view.id)), clear: true });
+        await vscode.window.withProgress(
+          {
+            location: vscode.ProgressLocation.Notification,
+            title: "Adding the domain",
+          },
+          () =>
+            addSiteDomain(
+              view.projectPath,
+              view.id,
+              typeof request.domain === "string" ? request.domain : "",
+            ),
+        );
+        void vscode.window.showInformationMessage(
+          "Domain added. Point its DNS at Appwrite so it can be verified; its status is shown in the list.",
+        );
+        void this.panel.webview.postMessage({
+          type: "domainsHtml",
+          html: renderDomains(await listSiteDomains(view.projectPath, view.id)),
+          clear: true,
+        });
       } catch (error) {
         void vscode.window.showErrorMessage(formatCommandError(error));
       }
       return;
     }
-    if ((request.type === "resourcePush" || request.type === "resourcePull") && view.kind === "resource") {
+    if (
+      (request.type === "resourcePush" || request.type === "resourcePull") &&
+      view.kind === "resource"
+    ) {
       await this.syncResource(view, request.type === "resourcePush");
       return;
     }
@@ -186,8 +416,20 @@ export class DetailsPanel {
       await this.loadResourceLists(view.projectPath);
       return;
     }
-    if ((request.type === "listPush" || request.type === "listPull") && (request.group === "sites" || request.group === "functions") && typeof request.id === "string") {
-      await this.syncResource({ kind: "resource", projectPath: view.projectPath, group: request.group, id: request.id }, request.type === "listPush");
+    if (
+      (request.type === "listPush" || request.type === "listPull") &&
+      (request.group === "sites" || request.group === "functions") &&
+      typeof request.id === "string"
+    ) {
+      await this.syncResource(
+        {
+          kind: "resource",
+          projectPath: view.projectPath,
+          group: request.group,
+          id: request.id,
+        },
+        request.type === "listPush",
+      );
       return;
     }
     if (request.type === "removeProject" && view.kind === "project") {
@@ -196,35 +438,73 @@ export class DetailsPanel {
     }
     if (request.type === "openDomain" && typeof request.domain === "string") {
       try {
-        void vscode.env.openExternal(vscode.Uri.parse(`https://${normalizeDomain(request.domain)}`));
+        void vscode.env.openExternal(
+          vscode.Uri.parse(`https://${normalizeDomain(request.domain)}`),
+        );
       } catch (error) {
         void vscode.window.showErrorMessage(formatCommandError(error));
       }
       return;
     }
-    if (request.type === "removeDomain" && view.kind === "resource" && view.group === "sites" && typeof request.id === "string") {
-      const name = typeof request.domain === "string" ? request.domain : "this domain";
-      if ((await vscode.window.showWarningMessage(`Remove ${name} from this site? The domain stops serving it.`, { modal: true }, "Remove")) !== "Remove") {
+    if (
+      request.type === "removeDomain" &&
+      view.kind === "resource" &&
+      view.group === "sites" &&
+      typeof request.id === "string"
+    ) {
+      const name =
+        typeof request.domain === "string" ? request.domain : "this domain";
+      if (
+        (await vscode.window.showWarningMessage(
+          `Remove ${name} from this site? The domain stops serving it.`,
+          { modal: true },
+          "Remove",
+        )) !== "Remove"
+      ) {
         return;
       }
       try {
-        await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: "Removing the domain" }, () => removeSiteDomain(view.projectPath, view.id, request.id as string));
-        void this.panel.webview.postMessage({ type: "domainsHtml", html: renderDomains(await listSiteDomains(view.projectPath, view.id)) });
+        await vscode.window.withProgress(
+          {
+            location: vscode.ProgressLocation.Notification,
+            title: "Removing the domain",
+          },
+          () =>
+            removeSiteDomain(view.projectPath, view.id, request.id as string),
+        );
+        void this.panel.webview.postMessage({
+          type: "domainsHtml",
+          html: renderDomains(await listSiteDomains(view.projectPath, view.id)),
+        });
       } catch (error) {
         void vscode.window.showErrorMessage(formatCommandError(error));
       }
       return;
     }
-    if (request.type === "noindex" && typeof request.on === "boolean" && view.kind === "resource" && view.group === "sites") {
+    if (
+      request.type === "noindex" &&
+      typeof request.on === "boolean" &&
+      view.kind === "resource" &&
+      view.group === "sites"
+    ) {
       try {
         const settings = await readProjectSettings(view.projectPath);
         const site = settings.sites.find((item) => item.id === view.id);
         if (!site?.path) {
           throw new Error("This site has no folder in appwrite.config.json.");
         }
-        const files = await setNoindex(path.join(view.projectPath, site.path), site.outputDirectory, request.on);
-        const names = files.map((file) => path.relative(view.projectPath, file)).join(", ") || "no files";
-        void vscode.window.showWarningMessage(`${request.on ? "noindex added" : "noindex removed"} (${names}). Deploy the site for this to take effect.`);
+        const files = await setNoindex(
+          path.join(view.projectPath, site.path),
+          site.outputDirectory,
+          request.on,
+        );
+        const names =
+          files
+            .map((file) => path.relative(view.projectPath, file))
+            .join(", ") || "no files";
+        void vscode.window.showWarningMessage(
+          `${request.on ? "noindex added" : "noindex removed"} (${names}). Deploy the site for this to take effect.`,
+        );
       } catch (error) {
         void vscode.window.showErrorMessage(formatCommandError(error));
         await this.paint();
@@ -234,8 +514,15 @@ export class DetailsPanel {
     if (request.type === "recheck") {
       try {
         const message = await vscode.window.withProgress(
-          { location: vscode.ProgressLocation.Notification, title: "Checking the Appwrite project" },
-          () => vscode.commands.executeCommand<string>("projectCreator.recheckProject", view.projectPath),
+          {
+            location: vscode.ProgressLocation.Notification,
+            title: "Checking the Appwrite project",
+          },
+          () =>
+            vscode.commands.executeCommand<string>(
+              "projectCreator.recheckProject",
+              view.projectPath,
+            ),
         );
         void vscode.window.showInformationMessage(message ?? "Checked.");
         this.onChanged();
@@ -251,17 +538,32 @@ export class DetailsPanel {
     }
     if (request.type === "setAlerts") {
       const current = getAlertPrefs(view.projectPath);
-      const config = request.config === "off" || request.config === "notify" || request.config === "push" || request.config === "pull" ? (request.config as ConfigAlert) : current.config;
+      const config =
+        request.config === "off" ||
+        request.config === "notify" ||
+        request.config === "push" ||
+        request.config === "pull"
+          ? (request.config as ConfigAlert)
+          : current.config;
       await saveAlertPrefs(view.projectPath, {
         config,
         git: typeof request.git === "boolean" ? request.git : current.git,
-        configMinutes: request.configMinutes === undefined ? current.configMinutes : minutes(request.configMinutes),
-        gitMinutes: request.gitMinutes === undefined ? current.gitMinutes : minutes(request.gitMinutes),
+        configMinutes:
+          request.configMinutes === undefined
+            ? current.configMinutes
+            : minutes(request.configMinutes),
+        gitMinutes:
+          request.gitMinutes === undefined
+            ? current.gitMinutes
+            : minutes(request.gitMinutes),
       });
       return;
     }
     if (request.type === "toggleAppwrite") {
-      await vscode.commands.executeCommand("projectCreator.toggleNonAppwrite", view.projectPath);
+      await vscode.commands.executeCommand(
+        "projectCreator.toggleNonAppwrite",
+        view.projectPath,
+      );
       this.onChanged();
       await this.paint();
       return;
@@ -281,13 +583,75 @@ export class DetailsPanel {
       await this.scanFolder(view.projectPath);
       return;
     }
+    if (request.type === "pickGitFolder" && view.kind === "project") {
+      const picked = await vscode.window.showOpenDialog({
+        canSelectFiles: false,
+        canSelectFolders: true,
+        canSelectMany: false,
+        defaultUri: vscode.Uri.file(view.projectPath),
+        openLabel: "Choose repository",
+        title: "Choose the Git repository folder",
+      });
+      const folder = picked?.[0];
+      if (folder) {
+        try {
+          const relative = gitFolderFromPick(view.projectPath, folder.fsPath);
+          void this.panel.webview.postMessage({
+            type: "gitFolderPicked",
+            path: relative,
+          });
+        } catch (error) {
+          void vscode.window.showErrorMessage(
+            error instanceof Error
+              ? error.message
+              : "That folder is not a valid repository location.",
+          );
+        }
+      }
+      return;
+    }
+    if (request.type === "pickAppwriteFolder" && view.kind === "project") {
+      const picked = await vscode.window.showOpenDialog({
+        canSelectFiles: false,
+        canSelectFolders: true,
+        canSelectMany: false,
+        defaultUri: vscode.Uri.file(view.projectPath),
+        openLabel: "Choose folder",
+        title: "Choose the folder for the Appwrite project",
+      });
+      const folder = picked?.[0];
+      if (folder) {
+        try {
+          const relative = appwriteLocalFolderFromPick(
+            view.projectPath,
+            folder.fsPath,
+          );
+          void this.panel.webview.postMessage({
+            type: "appwriteFolderPicked",
+            path: relative,
+          });
+        } catch (error) {
+          void vscode.window.showErrorMessage(
+            error instanceof Error
+              ? error.message
+              : "That folder is not inside the project.",
+          );
+        }
+      }
+      return;
+    }
     if (request.type === "envReady" || request.type === "envRefresh") {
       await this.loadRemoteEnv(view);
       return;
     }
     const envRequest = readEnvRequest(message);
     if (envRequest) {
-      await this.runEnv(view, envRequest.type, envRequest.file, envRequest.keys);
+      await this.runEnv(
+        view,
+        envRequest.type,
+        envRequest.file,
+        envRequest.keys,
+      );
       return;
     }
     if (isAlignRequest(message)) {
@@ -296,26 +660,42 @@ export class DetailsPanel {
     }
     try {
       await handle(view, message);
-      if (message && typeof message === "object" && (message as { type?: unknown }).type === "linkAppwrite" && isNonAppwrite(view.projectPath)) {
+      if (
+        message &&
+        typeof message === "object" &&
+        (message as { type?: unknown }).type === "linkAppwrite" &&
+        isNonAppwrite(view.projectPath)
+      ) {
         // A linked project is an Appwrite project, so the "non-Appwrite" mark no longer applies.
-        await vscode.commands.executeCommand("projectCreator.toggleNonAppwrite", view.projectPath);
+        await vscode.commands.executeCommand(
+          "projectCreator.toggleNonAppwrite",
+          view.projectPath,
+        );
       }
       this.onChanged();
       await this.paint();
       void vscode.window.showInformationMessage("Saved.");
     } catch (error) {
-      void vscode.window.showErrorMessage(error instanceof Error ? error.message : "Save failed.");
+      void vscode.window.showErrorMessage(
+        error instanceof Error ? error.message : "Save failed.",
+      );
     }
   }
 
-  private async onSchema(view: DetailsMode, request: Record<string, unknown>): Promise<void> {
+  private async onSchema(
+    view: DetailsMode,
+    request: Record<string, unknown>,
+  ): Promise<void> {
     if (view.kind !== "project") {
       return;
     }
     if (this.schema.projectPath !== view.projectPath) {
       this.schema = { projectPath: view.projectPath, loading: false };
     }
-    const scope: SchemaScope | undefined = request.scope === "database" || request.scope === "storage" ? request.scope : undefined;
+    const scope: SchemaScope | undefined =
+      request.scope === "database" || request.scope === "storage"
+        ? request.scope
+        : undefined;
     const id = typeof request.id === "string" ? request.id : "";
     if (request.type === "schemaReady") {
       if (!this.schema.state && !this.schema.loading) {
@@ -343,38 +723,82 @@ export class DetailsPanel {
         this.schema.bucket = undefined;
       }
       this.postSchema();
-    } else if (request.type === "schemaResolve" && scope && id && (request.choice === "config" || request.choice === "appwrite")) {
-      const diff = this.schema.state?.diffs.find((item) => item.id === id && inScope(item, scope) && item.presence !== "changed");
+    } else if (
+      request.type === "schemaResolve" &&
+      scope &&
+      id &&
+      (request.choice === "config" || request.choice === "appwrite")
+    ) {
+      const diff = this.schema.state?.diffs.find(
+        (item) =>
+          item.id === id && inScope(item, scope) && item.presence !== "changed",
+      );
       if (diff) {
         await this.applySchema(view.projectPath, scope, [diff], request.choice);
       }
-    } else if (request.type === "schemaApply" && scope && (request.direction === "push" || request.direction === "pull")) {
-      const ids = Array.isArray(request.ids) ? request.ids.filter((item): item is string => typeof item === "string") : [];
-      const selected = diffsForIds(this.schema.state?.diffs ?? [], ids).filter((item) => inScope(item, scope));
+    } else if (
+      request.type === "schemaApply" &&
+      scope &&
+      (request.direction === "push" || request.direction === "pull")
+    ) {
+      const ids = Array.isArray(request.ids)
+        ? request.ids.filter((item): item is string => typeof item === "string")
+        : [];
+      const selected = diffsForIds(this.schema.state?.diffs ?? [], ids).filter(
+        (item) => inScope(item, scope),
+      );
       if (selected.length === 0) {
-        void vscode.window.showInformationMessage("Tick the items to push or pull first.");
+        void vscode.window.showInformationMessage(
+          "Tick the items to push or pull first.",
+        );
         return;
       }
-      await this.applySchema(view.projectPath, scope, selected, request.direction === "push" ? "appwrite" : "config");
+      await this.applySchema(
+        view.projectPath,
+        scope,
+        selected,
+        request.direction === "push" ? "appwrite" : "config",
+      );
     }
   }
 
-  private postDivergence(scope: "appwrite" | "github", text: string, pull = false): void {
-    void this.panel.webview.postMessage({ type: "divergence", scope, text, pull });
+  private postDivergence(
+    scope: "appwrite" | "github",
+    text: string,
+    pull = false,
+  ): void {
+    void this.panel.webview.postMessage({
+      type: "divergence",
+      scope,
+      text,
+      pull,
+    });
   }
 
   /** Updates the local repository from GitHub; only a fast-forward, so nothing is merged behind your back. */
   private async pullLocal(projectPath: string): Promise<void> {
     const result = await checkGitBehind(projectPath);
     if (!result) {
-      void vscode.window.showErrorMessage("Could not reach the remote repository.");
+      void vscode.window.showErrorMessage(
+        "Could not reach the remote repository.",
+      );
       return;
     }
     try {
-      await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Pulling ${result.upstream}` }, () => pullFastForward(result.root));
-      void vscode.window.showInformationMessage("The local repository is up to date.");
+      await vscode.window.withProgress(
+        {
+          location: vscode.ProgressLocation.Notification,
+          title: `Pulling ${result.upstream}`,
+        },
+        () => pullFastForward(result.root),
+      );
+      void vscode.window.showInformationMessage(
+        "The local repository is up to date.",
+      );
     } catch (error) {
-      void vscode.window.showErrorMessage(`Pull failed: ${formatCommandError(error)}`);
+      void vscode.window.showErrorMessage(
+        `Pull failed: ${formatCommandError(error)}`,
+      );
     }
     await this.checkGitDivergence(projectPath);
   }
@@ -386,8 +810,19 @@ export class DetailsPanel {
       this.postDivergence("github", "");
       return;
     }
-    const parts = [result.behind > 0 ? `${result.behind} commit${result.behind === 1 ? "" : "s"} behind` : "", result.ahead > 0 ? `${result.ahead} commit${result.ahead === 1 ? "" : "s"} ahead of` : ""].filter(Boolean);
-    this.postDivergence("github", `Local is ${parts.join(" and ")} ${result.upstream}.`, result.behind > 0);
+    const parts = [
+      result.behind > 0
+        ? `${result.behind} commit${result.behind === 1 ? "" : "s"} behind`
+        : "",
+      result.ahead > 0
+        ? `${result.ahead} commit${result.ahead === 1 ? "" : "s"} ahead of`
+        : "",
+    ].filter(Boolean);
+    this.postDivergence(
+      "github",
+      `Local is ${parts.join(" and ")} ${result.upstream}.`,
+      result.behind > 0,
+    );
   }
 
   private async loadSchema(projectPath: string): Promise<void> {
@@ -411,53 +846,116 @@ export class DetailsPanel {
     const { state, error, loading } = this.schema;
     const html = (scope: SchemaScope): string => {
       if (loading || (!state && !error)) {
-        return renderSchemaMessage("Comparing appwrite.config.json with Appwrite…", false);
+        return renderSchemaMessage(
+          "Comparing appwrite.config.json with Appwrite…",
+          false,
+        );
       }
       if (error || !state) {
         return renderSchemaMessage(error ?? "No data.");
       }
-      const open = scope === "database" ? this.schema.database : this.schema.bucket;
+      const open =
+        scope === "database" ? this.schema.database : this.schema.bucket;
       if (open) {
         const key = scope === "database" ? "tablesDB" : "buckets";
-        const names = [...(state.local[key] as Array<{ $id?: string; name?: string }> | undefined ?? []), ...(state.remote[key] as Array<{ $id?: string; name?: string }> | undefined ?? [])];
+        const names = [
+          ...((state.local[key] as
+            | Array<{ $id?: string; name?: string }>
+            | undefined) ?? []),
+          ...((state.remote[key] as
+            | Array<{ $id?: string; name?: string }>
+            | undefined) ?? []),
+        ];
         const name = names.find((item) => item.$id === open)?.name || open;
-        return renderDrill(name, scope === "database" ? databaseModel(state.local, state.remote, state.diffs, open) : bucketModel(state.local, state.remote, state.diffs, open));
+        return renderDrill(
+          name,
+          scope === "database"
+            ? databaseModel(state.local, state.remote, state.diffs, open)
+            : bucketModel(state.local, state.remote, state.diffs, open),
+        );
       }
-      return renderOverview(scope, overviewRows(state.local, state.remote, state.diffs, scope === "database" ? "database" : "bucket"));
+      return renderOverview(
+        scope,
+        overviewRows(
+          state.local,
+          state.remote,
+          state.diffs,
+          scope === "database" ? "database" : "bucket",
+        ),
+      );
     };
     const failure = this.schema.failure;
-    const withFailure = (scope: SchemaScope): string => (failure?.scope === scope && !loading ? renderSchemaFailure(failure.text) : "") + html(scope);
+    const withFailure = (scope: SchemaScope): string =>
+      (failure?.scope === scope && !loading
+        ? renderSchemaFailure(failure.text)
+        : "") + html(scope);
     const count = this.schema.state?.diffs.length ?? 0;
-    this.postDivergence("appwrite", count > 0 ? `appwrite.config.json differs from the Appwrite project (${count} difference${count === 1 ? "" : "s"}).` : "");
-    void this.panel.webview.postMessage({ type: "schemaHtml", database: withFailure("database"), storage: withFailure("storage") });
+    this.postDivergence(
+      "appwrite",
+      count > 0
+        ? `appwrite.config.json differs from the Appwrite project (${count} difference${count === 1 ? "" : "s"}).`
+        : "",
+    );
+    void this.panel.webview.postMessage({
+      type: "schemaHtml",
+      database: withFailure("database"),
+      storage: withFailure("storage"),
+    });
   }
 
   /** Applies chosen differences after showing what will happen, then compares again. */
-  private async applySchema(projectPath: string, scope: SchemaScope, selected: AlignDiff[], choice: AlignAction): Promise<void> {
+  private async applySchema(
+    projectPath: string,
+    scope: SchemaScope,
+    selected: AlignDiff[],
+    choice: AlignAction,
+  ): Promise<void> {
     const state = this.schema.state;
     if (!state) {
       return;
     }
-    const destructive = selected.filter((diff) => (choice === "appwrite" && diff.presence === "remote-only") || (choice === "config" && diff.presence === "local-only"));
+    const destructive = selected.filter(
+      (diff) =>
+        (choice === "appwrite" && diff.presence === "remote-only") ||
+        (choice === "config" && diff.presence === "local-only"),
+    );
     const where = choice === "appwrite" ? "Appwrite" : "appwrite.config.json";
-    const warning = destructive.length > 0
-      ? ` This deletes from ${where}: ${destructive.map((diff) => (diff.field ? `${diff.title}.${diff.field}` : diff.title)).join(", ")}. Deleting a column or a table can remove data.`
-      : "";
+    const warning =
+      destructive.length > 0
+        ? ` This deletes from ${where}: ${destructive.map((diff) => (diff.field ? `${diff.title}.${diff.field}` : diff.title)).join(", ")}. Deleting a column or a table can remove data.`
+        : "";
     const summary = `${choice === "appwrite" ? "Push to Appwrite" : "Pull into appwrite.config.json"}: ${selected.length} change${selected.length === 1 ? "" : "s"}.${warning}`;
-    if ((await vscode.window.showWarningMessage(summary, { modal: true }, "Apply")) !== "Apply") {
+    if (
+      (await vscode.window.showWarningMessage(
+        summary,
+        { modal: true },
+        "Apply",
+      )) !== "Apply"
+    ) {
       return;
     }
     try {
-      const choices = Object.fromEntries(selected.map((diff) => [diff.id, choice]));
-      await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: "Applying changes" }, () => executeAlign(
-        projectPath,
-        state.local,
-        state.remote,
-        selected,
-        choices,
-        state.diffs.filter((diff) => !selected.includes(diff)),
-      ));
-      void vscode.window.showInformationMessage(`Applied ${selected.length} change${selected.length === 1 ? "" : "s"}.`);
+      const choices = Object.fromEntries(
+        selected.map((diff) => [diff.id, choice]),
+      );
+      await vscode.window.withProgress(
+        {
+          location: vscode.ProgressLocation.Notification,
+          title: "Applying changes",
+        },
+        () =>
+          executeAlign(
+            projectPath,
+            state.local,
+            state.remote,
+            selected,
+            choices,
+            state.diffs.filter((diff) => !selected.includes(diff)),
+          ),
+      );
+      void vscode.window.showInformationMessage(
+        `Applied ${selected.length} change${selected.length === 1 ? "" : "s"}.`,
+      );
       this.onChanged();
       this.schema.failure = undefined;
     } catch (error) {
@@ -469,40 +967,80 @@ export class DetailsPanel {
   }
 
   /** Removes the chosen parts of a project after a clear confirmation, then returns to the dashboard. */
-  private async removeProject(projectPath: string, raw: unknown): Promise<void> {
-    const options = raw && typeof raw === "object" ? raw as Record<string, unknown> : {};
-    const parts = { folder: options.folder === true, appwrite: options.appwrite === true, git: options.git === true };
+  private async removeProject(
+    projectPath: string,
+    raw: unknown,
+  ): Promise<void> {
+    const options =
+      raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+    const parts = {
+      folder: options.folder === true,
+      appwrite: options.appwrite === true,
+      git: options.git === true,
+    };
     const list = options.list === true || parts.folder;
     if (!list && !parts.folder && !parts.appwrite && !parts.git) {
       void vscode.window.showInformationMessage("Tick what to remove first.");
       return;
     }
-    const settings = await readProjectSettings(projectPath, await readGitRemote(projectPath));
+    const settings = await readProjectSettings(
+      projectPath,
+      await readGitRemote(projectPath),
+    );
     const lines = [
       parts.git ? `• the GitHub repository ${settings.gitRemote}` : "",
-      parts.appwrite ? `• the Appwrite project ${settings.projectId} with all its data` : "",
+      parts.appwrite
+        ? `• the Appwrite project ${settings.projectId} with all its data`
+        : "",
       parts.folder ? `• the folder ${projectPath} with all its files` : "",
       list ? "• the project from the Project Starter list" : "",
     ].filter(Boolean);
-    const open = windowStatus(projectPath) === "none" ? "" : " This folder is open in an editor window.";
-    const picked = await vscode.window.showWarningMessage(`Remove ${settings.projectName || projectPath}? This permanently deletes:\n${lines.join("\n")}\nThis cannot be undone.${open}`, { modal: true }, "Remove");
+    const open =
+      windowStatus(projectPath) === "none"
+        ? ""
+        : " This folder is open in an editor window.";
+    const picked = await vscode.window.showWarningMessage(
+      `Remove ${settings.projectName || projectPath}? This permanently deletes:\n${lines.join("\n")}\nThis cannot be undone.${open}`,
+      { modal: true },
+      "Remove",
+    );
     if (picked !== "Remove") {
       return;
     }
     const outcomes = await vscode.window.withProgress(
-      { location: vscode.ProgressLocation.Notification, title: "Removing the project" },
-      () => removeParts({ projectPath, projectId: settings.projectId, gitRemote: settings.gitRemote }, parts),
+      {
+        location: vscode.ProgressLocation.Notification,
+        title: "Removing the project",
+      },
+      () =>
+        removeParts(
+          {
+            projectPath,
+            projectId: settings.projectId,
+            gitRemote: settings.gitRemote,
+          },
+          parts,
+        ),
     );
     const failed = outcomes.filter((outcome) => !outcome.ok);
     if (list && !failed.some((outcome) => outcome.label === "Local folder")) {
-      await vscode.commands.executeCommand("projectCreator.removeProject", projectPath);
+      await vscode.commands.executeCommand(
+        "projectCreator.removeProject",
+        projectPath,
+      );
     }
     if (failed.length > 0) {
-      void vscode.window.showErrorMessage(`Could not remove: ${failed.map((outcome) => `${outcome.label} (${outcome.message})`).join("; ")}`);
+      void vscode.window.showErrorMessage(
+        `Could not remove: ${failed.map((outcome) => `${outcome.label} (${outcome.message})`).join("; ")}`,
+      );
     }
-    const done = outcomes.filter((outcome) => outcome.ok).map((outcome) => outcome.label);
+    const done = outcomes
+      .filter((outcome) => outcome.ok)
+      .map((outcome) => outcome.label);
     if (list || done.length > 0) {
-      void vscode.window.showInformationMessage(`Removed: ${[...done, ...(list && !failed.some((outcome) => outcome.label === "Local folder") ? ["from the list"] : [])].join(", ")}.`);
+      void vscode.window.showInformationMessage(
+        `Removed: ${[...done, ...(list && !failed.some((outcome) => outcome.label === "Local folder") ? ["from the list"] : [])].join(", ")}.`,
+      );
     }
     this.onChanged();
     if (list && !failed.some((outcome) => outcome.label === "Local folder")) {
@@ -519,19 +1057,39 @@ export class DetailsPanel {
       return;
     }
     try {
-      const [sites, functions] = await Promise.all([listRemoteResources(projectPath, "sites"), listRemoteResources(projectPath, "functions")]);
-      void this.panel.webview.postMessage({ type: "resourcesHtml", sites: renderResourceList("site", settings.sites, sites), functions: renderResourceList("function", settings.functions, functions) });
+      const [sites, functions] = await Promise.all([
+        listRemoteResources(projectPath, "sites"),
+        listRemoteResources(projectPath, "functions"),
+      ]);
+      void this.panel.webview.postMessage({
+        type: "resourcesHtml",
+        sites: renderResourceList("site", settings.sites, sites),
+        functions: renderResourceList(
+          "function",
+          settings.functions,
+          functions,
+        ),
+      });
     } catch {
       // Without a connection to Appwrite the lists stay as they are: the local ones.
     }
   }
 
   /** Pushes a resource without a Git link to Appwrite, or pulls it from there, after a confirmation. */
-  private async syncResource(view: Extract<DetailsMode, { kind: "resource" }>, push: boolean): Promise<void> {
+  private async syncResource(
+    view: Extract<DetailsMode, { kind: "resource" }>,
+    push: boolean,
+  ): Promise<void> {
     const settings = await readProjectSettings(view.projectPath);
-    const resource = (view.group === "sites" ? settings.sites : settings.functions).find((item) => item.id === view.id);
+    const resource = (
+      view.group === "sites" ? settings.sites : settings.functions
+    ).find((item) => item.id === view.id);
     if (push && (!resource || resource.providerRepositoryId)) {
-      void vscode.window.showWarningMessage(resource ? "This resource has a Git link: it deploys through Git." : "This resource is not in the project.");
+      void vscode.window.showWarningMessage(
+        resource
+          ? "This resource has a Git link: it deploys through Git."
+          : "This resource is not in the project.",
+      );
       return;
     }
     const kind = view.group === "sites" ? "site" : "function";
@@ -543,15 +1101,33 @@ export class DetailsPanel {
         : resource.providerRepositoryId
           ? `Pull the settings of ${kind} ${name} from Appwrite into appwrite.config.json? Its code comes from Git and is not touched.`
           : `Pull ${kind} ${name} from Appwrite? Its settings and latest code overwrite the local ones in ${resource.path}; files that exist only locally are kept.`;
-    if ((await vscode.window.showWarningMessage(question, { modal: true }, push ? "Push" : "Pull")) === undefined) {
+    if (
+      (await vscode.window.showWarningMessage(
+        question,
+        { modal: true },
+        push ? "Push" : "Pull",
+      )) === undefined
+    ) {
       return;
     }
     try {
       await vscode.window.withProgress(
-        { location: vscode.ProgressLocation.Notification, title: `${push ? "Pushing" : "Pulling"} ${name}` },
-        () => (push ? pushResource(view.projectPath, view.group, view.id) : pullResource(view.projectPath, view.group, view.id, { code: !resource?.providerRepositoryId })),
+        {
+          location: vscode.ProgressLocation.Notification,
+          title: `${push ? "Pushing" : "Pulling"} ${name}`,
+        },
+        () =>
+          push
+            ? pushResource(view.projectPath, view.group, view.id)
+            : pullResource(view.projectPath, view.group, view.id, {
+                code: !resource?.providerRepositoryId,
+              }),
       );
-      void vscode.window.showInformationMessage(push ? `Pushed ${name}. The deployment is building in Appwrite.` : `Pulled ${name} from Appwrite.`);
+      void vscode.window.showInformationMessage(
+        push
+          ? `Pushed ${name}. The deployment is building in Appwrite.`
+          : `Pulled ${name} from Appwrite.`,
+      );
       this.onChanged();
       await this.paint();
     } catch (error) {
@@ -559,13 +1135,20 @@ export class DetailsPanel {
     }
   }
 
-  private async openConsole(view: DetailsMode, request: Record<string, unknown>): Promise<void> {
+  private async openConsole(
+    view: DetailsMode,
+    request: Record<string, unknown>,
+  ): Promise<void> {
     const settings = await readProjectSettings(view.projectPath);
-    const group = request.group === "sites" || request.group === "functions" ? request.group : undefined;
+    const group =
+      request.group === "sites" || request.group === "functions"
+        ? request.group
+        : undefined;
     const id = typeof request.id === "string" ? request.id : "";
-    const url = group && id
-      ? appwriteResourceUrl(settings.endpoint, settings.projectId, group, id)
-      : appwriteConsoleUrl(settings.endpoint, settings.projectId);
+    const url =
+      group && id
+        ? appwriteResourceUrl(settings.endpoint, settings.projectId, group, id)
+        : appwriteConsoleUrl(settings.endpoint, settings.projectId);
     if (url) {
       void vscode.env.openExternal(vscode.Uri.parse(url));
     }
@@ -576,14 +1159,45 @@ export class DetailsPanel {
     const scan = await scanProjectFolder(projectPath);
     const found: string[] = [];
     if (scan.appwrite.error) {
-      void vscode.window.showWarningMessage(`appwrite.config.json could not be used: ${scan.appwrite.error}`);
+      void vscode.window.showWarningMessage(
+        `appwrite.config.json could not be used: ${scan.appwrite.error}`,
+      );
     } else if (scan.appwrite.found) {
-      found.push(scan.appwrite.projectId ? `an Appwrite project (${scan.appwrite.projectId})` : "an appwrite.config.json without a project ID");
+      found.push(
+        scan.appwrite.projectId
+          ? `an Appwrite project (${scan.appwrite.projectId})`
+          : "an appwrite.config.json without a project ID",
+      );
     }
     if (scan.git.found) {
-      found.push(scan.git.remote ? `a Git repository (${scan.git.remote})` : "a Git repository without a remote");
+      found.push(
+        scan.git.remote
+          ? `a Git repository (${scan.git.remote})`
+          : "a Git repository without a remote",
+      );
     }
-    void vscode.window.showInformationMessage(found.length > 0 ? `Found ${found.join(" and ")}.` : "No appwrite.config.json or Git repository found in this folder.");
+    const nested = (await findProjects(projectPath)).filter(
+      (item) =>
+        item.path !== projectPath &&
+        item.appwrite.found &&
+        !item.appwrite.error,
+    );
+    for (const item of nested) {
+      await registerLinkedAppwriteProject(projectPath, item.path, {
+        name: item.name,
+        projectId: item.appwrite.projectId,
+        endpoint: item.appwrite.endpoint,
+        organizationId: item.appwrite.organizationId,
+      });
+      found.push(
+        `a nested Appwrite project in ${path.relative(projectPath, item.path) || "."} (${item.appwrite.projectId || "no project ID"})`,
+      );
+    }
+    void vscode.window.showInformationMessage(
+      found.length > 0
+        ? `Found ${found.join(" and ")}.`
+        : "No appwrite.config.json or Git repository found in this folder.",
+    );
     this.onChanged();
     await this.paint();
   }
@@ -596,14 +1210,35 @@ export class DetailsPanel {
       if (!settings.projectId) {
         return;
       }
-      const scope: EnvScope = view.kind === "project" ? { kind: "project" } : { kind: view.group, id: view.id };
-      const resource = view.kind === "resource" ? (view.group === "sites" ? settings.sites : settings.functions).find((item) => item.id === view.id) : undefined;
-      const directory = resource?.path ? path.join(view.projectPath, resource.path) : view.kind === "project" ? view.projectPath : "";
+      const scope: EnvScope =
+        view.kind === "project"
+          ? { kind: "project" }
+          : { kind: view.group, id: view.id };
+      const resource =
+        view.kind === "resource"
+          ? (view.group === "sites" ? settings.sites : settings.functions).find(
+              (item) => item.id === view.id,
+            )
+          : undefined;
+      const directory = resource?.path
+        ? path.join(view.projectPath, resource.path)
+        : view.kind === "project"
+          ? view.projectPath
+          : "";
       const remote = await listRemoteVariables(scope, view.projectPath);
       const local: Record<string, Record<string, string>> = {};
-      const remoteByFile: Record<string, Array<{ key: string; state: string }>> = {};
+      const remoteByFile: Record<
+        string,
+        Array<{ key: string; state: string }>
+      > = {};
       for (const name of [".env", ".env.local"]) {
-        const values = directory ? parseEnv(await readFile(path.join(directory, name), "utf8").catch(() => "")) : new Map<string, string>();
+        const values = directory
+          ? parseEnv(
+              await readFile(path.join(directory, name), "utf8").catch(
+                () => "",
+              ),
+            )
+          : new Map<string, string>();
         const states = compareEnv(values, remote);
         local[name] = states.local;
         remoteByFile[name] = states.remote;
@@ -611,69 +1246,138 @@ export class DetailsPanel {
       if (generation !== this.generation) {
         return;
       }
-      void this.panel.webview.postMessage({ type: "envRemote", remote: remoteByFile, local });
+      void this.panel.webview.postMessage({
+        type: "envRemote",
+        remote: remoteByFile,
+        local,
+      });
     } catch (error) {
-      void this.panel.webview.postMessage({ type: "envRemote", error: `Could not read the variables from Appwrite: ${formatCommandError(error)}`, remote: {}, local: {} });
+      void this.panel.webview.postMessage({
+        type: "envRemote",
+        error: `Could not read the variables from Appwrite: ${formatCommandError(error)}`,
+        remote: {},
+        local: {},
+      });
     }
   }
 
   /** Pushes a local env file to Appwrite, or pulls Appwrite's variables into one, after showing what will change. */
-  private async runEnv(view: DetailsMode, type: "envPush" | "envPull", fileName: string, keys: string[]): Promise<void> {
+  private async runEnv(
+    view: DetailsMode,
+    type: "envPush" | "envPull",
+    fileName: string,
+    keys: string[],
+  ): Promise<void> {
     if (!isEnvFileName(fileName)) {
       return;
     }
     if (keys.length === 0) {
-      void vscode.window.showInformationMessage(type === "envPush" ? "Tick the local keys to push first." : "Tick the Appwrite keys to pull first.");
+      void vscode.window.showInformationMessage(
+        type === "envPush"
+          ? "Tick the local keys to push first."
+          : "Tick the Appwrite keys to pull first.",
+      );
       return;
     }
     const chosen = new Set(keys);
     try {
       const settings = await readProjectSettings(view.projectPath);
-      const scope: EnvScope = view.kind === "project" ? { kind: "project" } : { kind: view.group, id: view.id };
-      const resource = view.kind === "resource" ? (view.group === "sites" ? settings.sites : settings.functions).find((item) => item.id === view.id) : undefined;
+      const scope: EnvScope =
+        view.kind === "project"
+          ? { kind: "project" }
+          : { kind: view.group, id: view.id };
+      const resource =
+        view.kind === "resource"
+          ? (view.group === "sites" ? settings.sites : settings.functions).find(
+              (item) => item.id === view.id,
+            )
+          : undefined;
       if (view.kind === "resource" && !resource?.path) {
         throw new Error("This resource has no folder in appwrite.config.json.");
       }
-      const directory = resource ? path.join(view.projectPath, resource.path) : view.projectPath;
+      const directory = resource
+        ? path.join(view.projectPath, resource.path)
+        : view.projectPath;
       const file = path.join(directory, fileName);
-      const target = scope.kind === "project" ? "the project's global variables" : `the ${scope.kind === "sites" ? "site" : "function"} variables of ${scope.id}`;
+      const target =
+        scope.kind === "project"
+          ? "the project's global variables"
+          : `the ${scope.kind === "sites" ? "site" : "function"} variables of ${scope.id}`;
       const remote = await vscode.window.withProgress(
-        { location: vscode.ProgressLocation.Notification, title: "Reading variables from Appwrite" },
+        {
+          location: vscode.ProgressLocation.Notification,
+          title: "Reading variables from Appwrite",
+        },
         () => listRemoteVariables(scope, view.projectPath),
       );
       if (type === "envPush") {
-        const local = new Map([...parseEnv(await readFile(file, "utf8"))].filter(([key]) => chosen.has(key)));
+        const local = new Map(
+          [...parseEnv(await readFile(file, "utf8"))].filter(([key]) =>
+            chosen.has(key),
+          ),
+        );
         const plan = planPush(local, remote);
         if (plan.create.length + plan.update.length === 0) {
-          void vscode.window.showInformationMessage(`Nothing to push: ${plan.unchanged} variable(s) already match.${plan.skipped.length ? ` Skipped: ${plan.skipped.join(", ")}.` : ""}`);
+          void vscode.window.showInformationMessage(
+            `Nothing to push: ${plan.unchanged} variable(s) already match.${plan.skipped.length ? ` Skipped: ${plan.skipped.join(", ")}.` : ""}`,
+          );
           return;
         }
         const summary = `Push ${fileName} to ${target}? Create ${plan.create.length} (${plan.create.map((item) => item.key).join(", ") || "none"}), change ${plan.update.length} (${plan.update.map((item) => item.key).join(", ") || "none"}).${plan.skipped.length ? ` Skipped: ${plan.skipped.join(", ")}.` : ""}`;
-        if ((await vscode.window.showWarningMessage(summary, { modal: true }, "Push")) !== "Push") {
+        if (
+          (await vscode.window.showWarningMessage(
+            summary,
+            { modal: true },
+            "Push",
+          )) !== "Push"
+        ) {
           return;
         }
-        await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: "Pushing variables to Appwrite" }, () => applyPush(scope, view.projectPath, plan));
-        void vscode.window.showInformationMessage(`Pushed ${plan.create.length + plan.update.length} variable(s) to ${target}.`);
+        await vscode.window.withProgress(
+          {
+            location: vscode.ProgressLocation.Notification,
+            title: "Pushing variables to Appwrite",
+          },
+          () => applyPush(scope, view.projectPath, plan),
+        );
+        void vscode.window.showInformationMessage(
+          `Pushed ${plan.create.length + plan.update.length} variable(s) to ${target}.`,
+        );
         await this.paint();
         return;
       }
       const existing = await readFile(file, "utf8").catch(() => "");
-      const plan = planPull(remote.filter((item) => chosen.has(item.key)), parseEnv(existing));
-      const skipped = plan.skippedSecret.length ? ` Secret variables cannot be read and were skipped: ${plan.skippedSecret.join(", ")}.` : "";
+      const plan = planPull(
+        remote.filter((item) => chosen.has(item.key)),
+        parseEnv(existing),
+      );
+      const skipped = plan.skippedSecret.length
+        ? ` Secret variables cannot be read and were skipped: ${plan.skippedSecret.join(", ")}.`
+        : "";
       if (plan.values.size === 0) {
-        void vscode.window.showInformationMessage(`Nothing to pull: ${fileName} is already up to date.${skipped}`);
+        void vscode.window.showInformationMessage(
+          `Nothing to pull: ${fileName} is already up to date.${skipped}`,
+        );
         return;
       }
       if (plan.changed.length > 0) {
         const summary = `Pull ${target} into ${fileName}? This replaces the local value of ${plan.changed.join(", ")}${plan.added.length ? ` and adds ${plan.added.join(", ")}` : ""}.${skipped}`;
-        if ((await vscode.window.showWarningMessage(summary, { modal: true }, "Pull")) !== "Pull") {
+        if (
+          (await vscode.window.showWarningMessage(
+            summary,
+            { modal: true },
+            "Pull",
+          )) !== "Pull"
+        ) {
           return;
         }
       }
       await writePull(file, plan);
       this.onChanged();
       await this.paint();
-      void vscode.window.showInformationMessage(`Wrote ${plan.values.size} variable(s) to ${fileName}.${skipped}`);
+      void vscode.window.showInformationMessage(
+        `Wrote ${plan.values.size} variable(s) to ${fileName}.${skipped}`,
+      );
     } catch (error) {
       void vscode.window.showErrorMessage(formatCommandError(error));
     }
@@ -686,9 +1390,15 @@ export class DetailsPanel {
     }
     const projectPath = this.view.projectPath;
     try {
-      await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: "Aligning Appwrite config" }, async () => {
-        await applyAlignState(projectPath, this.alignState, actions);
-      });
+      await vscode.window.withProgress(
+        {
+          location: vscode.ProgressLocation.Notification,
+          title: "Aligning Appwrite config",
+        },
+        async () => {
+          await applyAlignState(projectPath, this.alignState, actions);
+        },
+      );
       this.onChanged();
       await this.paint();
     } catch (error) {
@@ -714,49 +1424,91 @@ async function handle(mode: DetailsMode, message: unknown): Promise<void> {
       return;
     }
     const current = await currentResource(mode);
-    await updateResourceSettings(mode.projectPath, mode.group, mode.id, { ...current, name });
-    return;
-  }
-  if (record.type === "linkGit" && mode.kind === "project") {
-    if (record.mode === "clone") {
-      await cloneRepository(mode.projectPath, text(record.remoteUrl));
-      return;
-    }
-    await configureGitRepository(mode.projectPath, text(record.repoName), {
-      mode: "new",
-      owner: text(record.owner),
-      repoName: text(record.repoName),
-      visibility: record.visibility === "public" ? "public" : "private",
+    await updateResourceSettings(mode.projectPath, mode.group, mode.id, {
+      ...current,
+      name,
     });
     return;
   }
+  if (record.type === "linkGit" && mode.kind === "project") {
+    const gitFolder = text(record.gitFolder) || ".";
+    const gitPath = resolveGitDirectory(mode.projectPath, gitFolder);
+    if (record.mode === "existing") {
+      await assertGitRepository(mode.projectPath, gitFolder);
+      if (saveProjectGitFolder) {
+        await saveProjectGitFolder(mode.projectPath, gitFolder);
+      }
+      return;
+    }
+    if (record.mode === "clone") {
+      await cloneRepository(gitPath, text(record.remoteUrl));
+    } else {
+      await configureGitRepository(gitPath, text(record.repoName), {
+        mode: "new",
+        owner: text(record.owner),
+        repoName: text(record.repoName),
+        visibility: record.visibility === "public" ? "public" : "private",
+      });
+    }
+    if (saveProjectGitFolder) {
+      await saveProjectGitFolder(mode.projectPath, gitFolder);
+    }
+    return;
+  }
   if (record.type === "linkAppwrite" && mode.kind === "project") {
+    const localFolder = text(record.localFolder) || ".";
+    const appwritePath = resolveAppwriteLocalDirectory(
+      mode.projectPath,
+      localFolder,
+    );
+    await mkdir(appwritePath, { recursive: true });
     if (record.mode === "existing") {
       const snapshot = await loadAppwriteSnapshot();
-      const project = snapshot.projects.find((item) => item.id === text(record.projectId));
+      const project = snapshot.projects.find(
+        (item) => item.id === text(record.projectId),
+      );
       if (!project) {
         throw new Error("Choose an existing Appwrite project.");
       }
       const { readFile, writeFile } = await import("node:fs/promises");
-      const { join } = await import("node:path");
-      const configPath = join(mode.projectPath, "appwrite.config.json");
-      const config = JSON.parse(await readFile(configPath, "utf8").catch(() => "{}")) as Record<string, unknown>;
+      const configPath = path.join(appwritePath, "appwrite.config.json");
+      const config = JSON.parse(
+        await readFile(configPath, "utf8").catch(() => "{}"),
+      ) as Record<string, unknown>;
       config.projectId = project.id;
+      config.projectName = project.name;
       config.endpoint = project.endpoint;
       config.organizationId = project.organizationId;
-      await writeFile(configPath, `${JSON.stringify(config, null, 4)}\n`, "utf8");
+      await writeFile(
+        configPath,
+        `${JSON.stringify(config, null, 4)}\n`,
+        "utf8",
+      );
+      await registerLinkedAppwriteProject(mode.projectPath, appwritePath, {
+        name: project.name,
+        projectId: project.id,
+        endpoint: project.endpoint,
+        organizationId: project.organizationId,
+      });
       return;
     }
-    const created = await createAppwriteProject(text(record.name), text(record.id), text(record.organizationId));
-    const { readFile, writeFile } = await import("node:fs/promises");
-    const { join } = await import("node:path");
-    const configPath = join(mode.projectPath, "appwrite.config.json");
-    const config = JSON.parse(await readFile(configPath, "utf8").catch(() => "{}")) as Record<string, unknown>;
-    config.projectId = created.projectId;
-    config.projectName = created.projectName;
-    config.endpoint = created.endpoint;
-    config.organizationId = created.organizationId;
-    await writeFile(configPath, `${JSON.stringify(config, null, 4)}\n`, "utf8");
+    const created = await createAppwriteProject(
+      text(record.name),
+      text(record.id),
+      text(record.organizationId),
+    );
+    await finalizeLocalAppwriteConfig(appwritePath, {
+      projectId: created.projectId,
+      projectName: created.projectName,
+      endpoint: created.endpoint,
+      organizationId: created.organizationId,
+    });
+    await registerLinkedAppwriteProject(mode.projectPath, appwritePath, {
+      name: created.projectName,
+      projectId: created.projectId,
+      endpoint: created.endpoint,
+      organizationId: created.organizationId,
+    });
     return;
   }
   if (record.type === "saveResource" && mode.kind === "resource") {
@@ -779,9 +1531,13 @@ async function handle(mode: DetailsMode, message: unknown): Promise<void> {
 }
 
 /** The stored values of a site or function, so a change to one setting leaves the others alone. */
-async function currentResource(mode: Extract<DetailsMode, { kind: "resource" }>) {
+async function currentResource(
+  mode: Extract<DetailsMode, { kind: "resource" }>,
+) {
   const settings = await readProjectSettings(mode.projectPath);
-  const resource = (mode.group === "sites" ? settings.sites : settings.functions).find((item) => item.id === mode.id);
+  const resource = (
+    mode.group === "sites" ? settings.sites : settings.functions
+  ).find((item) => item.id === mode.id);
   if (!resource) {
     throw new Error(`Resource ${mode.id} was not found.`);
   }
@@ -795,7 +1551,15 @@ async function currentResource(mode: Extract<DetailsMode, { kind: "resource" }>)
   };
 }
 
-function readNavigation(message: unknown): "back" | "openWindow" | { type: "openResource"; group: "sites" | "functions"; id: string } | { type: "add"; kind: "site" | "function" } | { type: "delete"; group: "sites" | "functions"; id: string } | undefined {
+function readNavigation(
+  message: unknown,
+):
+  | "back"
+  | "openWindow"
+  | { type: "openResource"; group: "sites" | "functions"; id: string }
+  | { type: "add"; kind: "site" | "function" }
+  | { type: "delete"; group: "sites" | "functions"; id: string }
+  | undefined {
   if (!message || typeof message !== "object" || !("type" in message)) {
     return undefined;
   }
@@ -806,32 +1570,55 @@ function readNavigation(message: unknown): "back" | "openWindow" | { type: "open
   if (record.type === "openWindow") {
     return "openWindow";
   }
-  if (record.type === "openResource" && (record.group === "sites" || record.group === "functions") && typeof record.id === "string") {
+  if (
+    record.type === "openResource" &&
+    (record.group === "sites" || record.group === "functions") &&
+    typeof record.id === "string"
+  ) {
     return { type: "openResource", group: record.group, id: record.id };
   }
-  if (record.type === "delete" && (record.group === "sites" || record.group === "functions") && typeof record.id === "string") {
+  if (
+    record.type === "delete" &&
+    (record.group === "sites" || record.group === "functions") &&
+    typeof record.id === "string"
+  ) {
     return { type: "delete", group: record.group, id: record.id };
   }
-  if (record.type === "add" && (record.kind === "site" || record.kind === "function")) {
+  if (
+    record.type === "add" &&
+    (record.kind === "site" || record.kind === "function")
+  ) {
     return { type: "add", kind: record.kind };
   }
   return undefined;
 }
 
-function readEnvRequest(message: unknown): { type: "envPush" | "envPull"; file: string; keys: string[] } | undefined {
+function readEnvRequest(
+  message: unknown,
+): { type: "envPush" | "envPull"; file: string; keys: string[] } | undefined {
   if (!message || typeof message !== "object") {
     return undefined;
   }
   const record = message as Record<string, unknown>;
-  if ((record.type === "envPush" || record.type === "envPull") && typeof record.file === "string") {
-    const keys = Array.isArray(record.keys) ? record.keys.filter((key): key is string => typeof key === "string") : [];
+  if (
+    (record.type === "envPush" || record.type === "envPull") &&
+    typeof record.file === "string"
+  ) {
+    const keys = Array.isArray(record.keys)
+      ? record.keys.filter((key): key is string => typeof key === "string")
+      : [];
     return { type: record.type, file: record.file, keys };
   }
   return undefined;
 }
 
 function isAlignRequest(message: unknown): message is { type: "align" } {
-  return typeof message === "object" && message !== null && "type" in message && message.type === "align";
+  return (
+    typeof message === "object" &&
+    message !== null &&
+    "type" in message &&
+    message.type === "align"
+  );
 }
 
 function text(value: unknown): string {
@@ -839,5 +1626,10 @@ function text(value: unknown): string {
 }
 
 function inScope(diff: AlignDiff, scope: SchemaScope): boolean {
-  return scope === "storage" ? diff.kind === "bucket" : diff.kind === "database" || diff.kind === "table" || diff.kind === "column" || diff.kind === "index";
+  return scope === "storage"
+    ? diff.kind === "bucket"
+    : diff.kind === "database" ||
+        diff.kind === "table" ||
+        diff.kind === "column" ||
+        diff.kind === "index";
 }

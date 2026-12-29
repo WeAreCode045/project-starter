@@ -1,7 +1,8 @@
 import { SharedTab } from "../shell/sharedTab.js";
 import { randomBytes } from "node:crypto";
 import * as vscode from "vscode";
-import { detectKinds, findProjects } from "../services/projectScan.js";
+import { detectProjectKinds } from "../services/gitRoot.js";
+import { findProjects } from "../services/projectScan.js";
 import type { ProjectScan } from "../protocol.js";
 import type { CreatedProjectStore } from "../sidebar/projectTree.js";
 import { notificationLog } from "../monitor/notificationLog.js";
@@ -65,7 +66,7 @@ export class DashboardPanel {
     const archived = new Set(this.store.archived());
     const nonAppwrite = new Set(this.store.nonAppwrite());
     const projects: DashboardProject[] = await Promise.all(this.store.sorted().map(async (project) => {
-      const kinds = await detectKinds(project.path).catch(() => undefined);
+      const kinds = await detectProjectKinds(project.path).catch(() => undefined);
       return { name: project.name, path: project.path, favourite: favourites.has(project.path), archived: archived.has(project.path), window: windowStatus(project.path), exists: kinds !== undefined, git: kinds?.git === true, appwrite: kinds?.appwrite === true && !nonAppwrite.has(project.path) };
     }));
     const packageJson = this.context.extension.packageJSON as { description?: string; version?: string };

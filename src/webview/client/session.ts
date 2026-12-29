@@ -73,9 +73,11 @@ export interface FormState {
   userEmailTouched: boolean;
   userGeneratePassword: boolean;
   appwriteMode: AppwriteMode;
+  appwriteLocalFolder: string;
   organizationId: string;
   existingProjectId: string;
   gitMode: GitMode;
+  gitRepositoryFolder: string;
   gitOwner: string;
   repoName: string;
   repoNameTouched: boolean;
@@ -110,7 +112,17 @@ export interface LoginForm {
 }
 
 export function emptyLoginForm(): LoginForm {
-  return { target: "", endpoint: "", email: "", password: "", mfa: "", code: "", selfSigned: false, remember: true, savedId: "" };
+  return {
+    target: "",
+    endpoint: "",
+    email: "",
+    password: "",
+    mfa: "",
+    code: "",
+    selfSigned: false,
+    remember: true,
+    savedId: "",
+  };
 }
 
 export function idleLogin(): LoginState {
@@ -180,7 +192,12 @@ export function emptySnapshotGithub(): GithubSnapshot {
 }
 
 export function emptyCatalog(): TemplateCatalog {
-  return { frameworks: [], siteTemplates: [], functionTemplates: [], message: "" };
+  return {
+    frameworks: [],
+    siteTemplates: [],
+    functionTemplates: [],
+    message: "",
+  };
 }
 
 export function emptyForm(): FormState {
@@ -239,9 +256,11 @@ export function emptyForm(): FormState {
     userEmailTouched: false,
     userGeneratePassword: true,
     appwriteMode: "new",
+    appwriteLocalFolder: ".",
     organizationId: "",
     existingProjectId: "",
     gitMode: "new",
+    gitRepositoryFolder: ".",
     gitOwner: "",
     repoName: "",
     repoNameTouched: false,

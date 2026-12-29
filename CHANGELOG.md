@@ -2,6 +2,18 @@
 
 All notable changes to **Project Starter: for Appwrite & Github Projects**.
 
+## 3.6.0 — 2026-12-29
+
+### Added
+
+- **Appwrite in a subfolder.** When you create or link an Appwrite project, choose a **Local folder** inside the project (for example `backend`) where `appwrite.config.json` is written. The wizard has the same field on the Appwrite step, with **Choose folder**. A nested Appwrite setup is added as its own project in the list when it lives in a different folder than the Git root.
+- **Git repository in another folder.** Choose a **Repository folder** relative to the project (`.` for the project folder, `..` for a parent in a monorepo). The wizard and project details use the same field; **Use existing** links a repository without cloning. Scanning and auto add also find nested `appwrite.config.json` inside Git projects.
+
+### Changed
+
+- **Scan for projects** still skips nested `.git` folders inside an existing Git project, but keeps searching subfolders for additional Appwrite configs.
+- README updated for subfolder support.
+
 ## 3.5.0 — 2026-12-06
 
 ### Added

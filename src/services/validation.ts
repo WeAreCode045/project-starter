@@ -1,27 +1,25 @@
 import path from "node:path";
 import { NAME_MESSAGES, type NameValidation, type NameValidationCode } from "../protocol.js";
+import {
+  appwriteLocalFolderFromPick as appwriteLocalFolderFromPickShared,
+  classifyProjectName,
+  gitFolderFromPick as gitFolderFromPickShared,
+  MAX_PROJECT_NAME_LENGTH,
+  resolveAppwriteLocalDirectory as resolveAppwriteLocalDirectoryShared,
+  resolveGitDirectory as resolveGitDirectoryShared,
+  resolveProjectDirectory as resolveProjectDirectoryShared,
+} from "../shared/projectPaths.js";
 
-export const MAX_PROJECT_NAME_LENGTH = 36;
-const PROJECT_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export { classifyProjectName, MAX_PROJECT_NAME_LENGTH };
+
 const GITHUB_OWNER_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
 const REPO_NAME_PATTERN = /^[A-Za-z0-9._-]+$/;
 const UNSAFE_REMOTE_PATTERN = /[\s"'\\;|&$<>`]/;
 
-export function classifyProjectName(projectName: string): Exclude<NameValidationCode, "exists" | "exists-empty" | "root-missing"> {
-  const trimmed = projectName.trim();
-  if (trimmed.length === 0) {
-    return "empty";
-  }
-  if (trimmed.length > MAX_PROJECT_NAME_LENGTH) {
-    return "length";
-  }
-  if (!PROJECT_NAME_PATTERN.test(trimmed)) {
-    return "format";
-  }
-  return "ok";
-}
-
-export function validationResult(code: NameValidationCode, projectPath = ""): NameValidation {
+export function validationResult(
+  code: NameValidationCode,
+  projectPath = "",
+): NameValidation {
   return {
     code,
     message: NAME_MESSAGES[code],
@@ -29,18 +27,53 @@ export function validationResult(code: NameValidationCode, projectPath = ""): Na
   };
 }
 
-export function resolveProjectDirectory(rootFolder: string, projectName: string): string {
-  const nameCode = classifyProjectName(projectName);
-  if (nameCode !== "ok") {
-    throw new Error(NAME_MESSAGES[nameCode]);
-  }
+export function resolveProjectDirectory(
+  rootFolder: string,
+  projectName: string,
+): string {
+  const target = resolveProjectDirectoryShared(rootFolder, projectName);
   const root = path.resolve(rootFolder);
-  const target = path.resolve(root, projectName.trim());
-  const relative = path.relative(root, target);
+  const resolved = path.resolve(target);
+  const relative = path.relative(root, resolved);
   if (relative.startsWith("..") || path.isAbsolute(relative)) {
     throw new Error("The project path escapes the chosen folder.");
   }
-  return target;
+  return resolved;
+}
+
+/** Folder inside `basePath` where appwrite.config.json should live (relative path or "."). */
+export function resolveAppwriteLocalDirectory(
+  basePath: string,
+  localFolder: string,
+): string {
+  const target = resolveAppwriteLocalDirectoryShared(basePath, localFolder);
+  const base = path.resolve(basePath);
+  const resolved = path.resolve(target);
+  const relative = path.relative(base, resolved);
+  if (relative.startsWith("..") || path.isAbsolute(relative)) {
+    throw new Error("The Appwrite folder must stay inside the project.");
+  }
+  return resolved;
+}
+
+/** Relative path from `basePath` to a folder the user picked in a dialog. */
+export function appwriteLocalFolderFromPick(
+  basePath: string,
+  pickedPath: string,
+): string {
+  return appwriteLocalFolderFromPickShared(
+    path.resolve(basePath),
+    path.resolve(pickedPath),
+  );
+}
+
+/** Git working tree relative to the project path; may use `..` for a parent repository. */
+export function resolveGitDirectory(projectPath: string, gitFolder: string): string {
+  return path.resolve(resolveGitDirectoryShared(projectPath, gitFolder));
+}
+
+export function gitFolderFromPick(projectPath: string, pickedPath: string): string {
+  return gitFolderFromPickShared(path.resolve(projectPath), path.resolve(pickedPath));
 }
 
 export function assertGithubOwner(owner: string): void {

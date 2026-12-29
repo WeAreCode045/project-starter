@@ -2,7 +2,16 @@ import { SharedTab } from "../shell/sharedTab.js";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import * as vscode from "vscode";
-import { LAST_ROOT_STATE_KEY, type HostToWebview, type SavedConnection, type WizardPreset } from "../protocol.js";
+import {
+  LAST_ROOT_STATE_KEY,
+  type HostToWebview,
+  type SavedConnection,
+  type WizardPreset,
+} from "../protocol.js";
+import {
+  appwriteLocalFolderFromPick,
+  gitFolderFromPick,
+} from "../services/validation.js";
 import { AccountStore } from "../accounts/accountStore.js";
 import { handleWizardMessage, type WizardHost } from "./router.js";
 
@@ -18,24 +27,36 @@ export class ProjectWizardPanel implements WizardHost {
     private readonly context: vscode.ExtensionContext,
     readonly output: vscode.OutputChannel,
     private readonly onCreated: (project: {
-    name: string;
-    path: string;
-    projectId: string;
-    endpoint: string;
-    organizationId: string;
-  }) => Promise<void>,
+      name: string;
+      path: string;
+      projectId: string;
+      endpoint: string;
+      organizationId: string;
+    }) => Promise<void>,
+    private readonly onGitFolder: (
+      projectPath: string,
+      folder: string,
+    ) => Promise<void>,
     private preset: WizardPreset | undefined,
   ) {
     this.accounts = new AccountStore(context);
-    SharedTab.onBusy(this.panel, () => (this.creating ? "The project is still being created. It continues in the background." : undefined));
+    SharedTab.onBusy(this.panel, () =>
+      this.creating
+        ? "The project is still being created. It continues in the background."
+        : undefined,
+    );
     this.panel.webview.html = this.renderHtml();
     // Signing in or switching happens in the Accounts view, so look again when the wizard is shown.
-    this.panel.onDidChangeViewState((event) => {
-      if (event.webviewPanel.visible) {
-        void this.onMessage({ type: "refreshAppwrite" });
-        void this.onMessage({ type: "refreshGithub" });
-      }
-    }, null, context.subscriptions);
+    this.panel.onDidChangeViewState(
+      (event) => {
+        if (event.webviewPanel.visible) {
+          void this.onMessage({ type: "refreshAppwrite" });
+          void this.onMessage({ type: "refreshGithub" });
+        }
+      },
+      null,
+      context.subscriptions,
+    );
     this.panel.onDidDispose(() => this.dispose(), null, context.subscriptions);
     this.panel.webview.onDidReceiveMessage(
       (message: unknown) => {
@@ -57,6 +78,7 @@ export class ProjectWizardPanel implements WizardHost {
       organizationId: string;
     }) => Promise<void>,
     preset?: WizardPreset,
+    onGitFolder?: (projectPath: string, folder: string) => Promise<void>,
   ): void {
     if (ProjectWizardPanel.current) {
       ProjectWizardPanel.current.preset = preset;
@@ -66,8 +88,17 @@ export class ProjectWizardPanel implements WizardHost {
       }
       return;
     }
-    const panel = SharedTab.open("Project Starter: for Appwrite & Github Projects");
-    ProjectWizardPanel.current = new ProjectWizardPanel(panel, context, output, onCreated, preset);
+    const panel = SharedTab.open(
+      "Project Starter: for Appwrite & Github Projects",
+    );
+    ProjectWizardPanel.current = new ProjectWizardPanel(
+      panel,
+      context,
+      output,
+      onCreated,
+      onGitFolder ?? (async () => undefined),
+      preset,
+    );
   }
 
   getPreset(): WizardPreset | undefined {
@@ -82,6 +113,10 @@ export class ProjectWizardPanel implements WizardHost {
     organizationId: string;
   }): Promise<void> {
     await this.onCreated(project);
+  }
+
+  async rememberGitFolder(projectPath: string, folder: string): Promise<void> {
+    await this.onGitFolder(projectPath, folder);
   }
 
   post(message: HostToWebview): void {
@@ -141,17 +176,73 @@ export class ProjectWizardPanel implements WizardHost {
     return folder.fsPath;
   }
 
-  async openProject(projectPath: string): Promise<void> {
-    await vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(projectPath), {
-      forceNewWindow: true,
+  async pickGitRepositoryFolder(basePath: string): Promise<string | undefined> {
+    const selected = await vscode.window.showOpenDialog({
+      canSelectFiles: false,
+      canSelectFolders: true,
+      canSelectMany: false,
+      defaultUri: vscode.Uri.file(basePath),
+      openLabel: "Choose repository",
+      title: "Choose the Git repository folder",
     });
+    const folder = selected?.[0];
+    if (!folder) {
+      return undefined;
+    }
+    try {
+      return gitFolderFromPick(basePath, folder.fsPath);
+    } catch (error) {
+      void vscode.window.showErrorMessage(
+        error instanceof Error
+          ? error.message
+          : "That folder is not a valid repository location.",
+      );
+      return undefined;
+    }
+  }
+
+  async pickAppwriteLocalFolder(basePath: string): Promise<string | undefined> {
+    const selected = await vscode.window.showOpenDialog({
+      canSelectFiles: false,
+      canSelectFolders: true,
+      canSelectMany: false,
+      defaultUri: vscode.Uri.file(basePath),
+      openLabel: "Choose folder",
+      title: "Choose the folder for the Appwrite project",
+    });
+    const folder = selected?.[0];
+    if (!folder) {
+      return undefined;
+    }
+    try {
+      return appwriteLocalFolderFromPick(basePath, folder.fsPath);
+    } catch (error) {
+      void vscode.window.showErrorMessage(
+        error instanceof Error
+          ? error.message
+          : "That folder is not inside the project.",
+      );
+      return undefined;
+    }
+  }
+
+  async openProject(projectPath: string): Promise<void> {
+    await vscode.commands.executeCommand(
+      "vscode.openFolder",
+      vscode.Uri.file(projectPath),
+      {
+        forceNewWindow: true,
+      },
+    );
   }
 
   runInTerminal(title: string, command: string, onClosed: () => void): void {
     const terminal = vscode.window.createTerminal({ name: title });
     terminal.show();
     // The terminal closes itself after a successful run, which triggers the refresh. On failure it stays open.
-    terminal.sendText(process.platform === "win32" ? command : `${command} && exit`);
+    terminal.sendText(
+      process.platform === "win32" ? command : `${command} && exit`,
+    );
     const subscription = vscode.window.onDidCloseTerminal((closed) => {
       if (closed === terminal) {
         subscription.dispose();
@@ -169,7 +260,15 @@ export class ProjectWizardPanel implements WizardHost {
     return this.accounts.password(id);
   }
 
-  saveLogin(details: { endpoint: string; email: string; mfa: string; selfSigned: boolean }, password: string | undefined): Promise<void> {
+  saveLogin(
+    details: {
+      endpoint: string;
+      email: string;
+      mfa: string;
+      selfSigned: boolean;
+    },
+    password: string | undefined,
+  ): Promise<void> {
     return this.accounts.save(details, password);
   }
 
@@ -182,7 +281,13 @@ export class ProjectWizardPanel implements WizardHost {
   }
 
   async confirm(message: string, action: string): Promise<boolean> {
-    return (await vscode.window.showWarningMessage(message, { modal: true }, action)) === action;
+    return (
+      (await vscode.window.showWarningMessage(
+        message,
+        { modal: true },
+        action,
+      )) === action
+    );
   }
 
   openExternal(url: string): void {
@@ -190,9 +295,15 @@ export class ProjectWizardPanel implements WizardHost {
   }
 
   private async onMessage(message: unknown): Promise<void> {
-    if (message && typeof message === "object" && (message as { type?: unknown }).type === "backToDashboard") {
+    if (
+      message &&
+      typeof message === "object" &&
+      (message as { type?: unknown }).type === "backToDashboard"
+    ) {
       if (this.creating) {
-        void vscode.window.showInformationMessage("Wait until the project has been created before leaving this screen.");
+        void vscode.window.showInformationMessage(
+          "Wait until the project has been created before leaving this screen.",
+        );
       } else {
         void vscode.commands.executeCommand("projectCreator.openDashboard");
       }
@@ -212,12 +323,27 @@ export class ProjectWizardPanel implements WizardHost {
     const nonce = randomBytes(16).toString("base64");
     const webview = this.panel.webview;
     const styleUri = webview.asWebviewUri(
-      vscode.Uri.joinPath(this.context.extensionUri, "dist", "webview", "styles.css"),
+      vscode.Uri.joinPath(
+        this.context.extensionUri,
+        "dist",
+        "webview",
+        "styles.css",
+      ),
     );
     const scriptUri = webview.asWebviewUri(
-      vscode.Uri.joinPath(this.context.extensionUri, "dist", "webview", "main.js"),
+      vscode.Uri.joinPath(
+        this.context.extensionUri,
+        "dist",
+        "webview",
+        "main.js",
+      ),
     );
-    const htmlPath = vscode.Uri.joinPath(this.context.extensionUri, "dist", "webview", "ui.html").fsPath;
+    const htmlPath = vscode.Uri.joinPath(
+      this.context.extensionUri,
+      "dist",
+      "webview",
+      "ui.html",
+    ).fsPath;
     const csp = [
       "default-src 'none'",
       `style-src ${webview.cspSource} 'nonce-${nonce}'`,

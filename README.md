@@ -19,7 +19,7 @@ Project Starter is completely free to use. Sponsoring the project with a small d
 | [Tools](#tools) | Bulk import from GitHub or Appwrite, and create Appwrite projects or Git repositories in bulk, each with a list to choose from first |
 | [Accounts](#accounts) | A separate view that shows which GitHub and Appwrite account is signed in, switches between accounts, and signs in to Appwrite Cloud or to several self-hosted endpoints |
 | [Local](#local) | Create the project folder, reuse existing folders, keep a filterable and sortable project list in the sidebar, add projects automatically from a root folder, open projects in a new window |
-| [Project](#project) | Create or link an Appwrite project, add a first Auth user, align `appwrite.config.json` with Appwrite, re-check what is linked, mark a project as not an Appwrite project, remove a project |
+| [Project](#project) | Create or link an Appwrite project in the project folder or a **subfolder**, link Git in the project or a **parent repository**, add a first Auth user, align `appwrite.config.json` with Appwrite, re-check what is linked, mark a project as not an Appwrite project, remove a project |
 | [Database and storage](#database-and-storage) | Compare the databases, tables, columns and buckets of `appwrite.config.json` with Appwrite, and push or pull the ones you choose |
 | [Notifications](#notifications) | Per project: get notified when `appwrite.config.json` drifts from Appwrite (or align it automatically) and when the Git repository has new commits, with an interval per project. A count on the bell and a log of everything received |
 | [Environment variables](#environment-variables) | See the `.env` and `.env.local` files of a project, site, or function, push them to Appwrite, or pull Appwrite's variables into them |
@@ -63,7 +63,7 @@ The **Log** tab, with the unseen count on the bell:
 
 ![Choose how to start](images/wizard-start.png)
 
-For a new project, choose the folder and the project name, and switch Appwrite and GitHub on or off.
+For a new project, choose the folder and the project name, and switch Appwrite and GitHub on or off. On the Appwrite and Git steps you can choose **Local folder** (Appwrite config inside the project, for example `backend`) and **Repository folder** (Git root, for example `..` when the repo is the monorepo parent).
 
 ![New project wizard](images/wizard.png)
 
@@ -129,7 +129,7 @@ Compare your local `appwrite.config.json` with the remote Appwrite project and a
 
 **New project** opens with a grid of the four ways to start. Click a card to continue; **Previous** brings you back to the grid.
 
-1. **Create from scratch.** The first step asks for the parent folder and the project name, with two switches below: **Add Appwrite** (on by default) and **Add GitHub**. The Appwrite steps (project, site, function, first user, push) come first when Appwrite is on, and the Git step comes last when GitHub is on.
+1. **Create from scratch.** The first step asks for the parent folder and the project name, with two switches below: **Add Appwrite** (on by default) and **Add GitHub**. The Appwrite steps (project, site, function, first user, push) come first when Appwrite is on, and the Git step comes last when GitHub is on. On **Appwrite-project**, **Local folder** is where `appwrite.config.json` is created (`.` is the new project folder; use a subfolder name or **Choose folder** for a path such as `apps/api`). On **Git-repository**, **Repository folder** is where Git is initialised or cloned (`.` or `..` when the `.git` directory is a parent of the project folder).
 2. **Create from an existing Appwrite project.**
    - Steps: **Project**, **Appwrite-project** (you pick the project), and **Git-repository**, which starts with the question whether to create a repository.
    - The folder is initialised for that project (`appwrite init project`), then all of its sites and functions are pulled, with the source code of their latest deployment (`appwrite pull site` and `appwrite pull function`). `.env` is written as well.
@@ -141,7 +141,7 @@ Compare your local `appwrite.config.json` with the remote Appwrite project and a
    - After cloning, the folder is scanned again. With a valid config the project is linked to that Appwrite project and `.env` is written; without one it becomes a plain Git project. For repositories that are not on GitHub the scan happens after cloning.
 4. **Add a folder on this computer that already is a project.** Nothing is created or changed; the folder is only added to the project list.
    - Choose the folder. The **Scan** step shows whether it contains a **Git repository** (with its remote and branch; a repository above the folder counts) and an **`appwrite.config.json`** (project, endpoint, number of sites and functions). Missing parts are reported and the project is still added; only an unreadable `appwrite.config.json` blocks it.
-   - **Scan folder for existing projects** searches the chosen folder and its subfolders (up to three levels deep) for every folder that holds a `.git` or an `appwrite.config.json`, and lets you tick the ones to add. A folder that is a project is not searched further; `node_modules`, `dist`, `build`, `vendor`, `target`, and hidden folders are skipped, and at most 200 projects are listed.
+   - **Scan folder for existing projects** searches the chosen folder and its subfolders (up to three levels deep) for every folder that holds a `.git` or an `appwrite.config.json`, and lets you tick the ones to add. Inside a Git project it still searches deeper for nested `appwrite.config.json` files (for example a backend in a monorepo); nested `.git` repositories inside an existing repo are not listed separately. `node_modules`, `dist`, `build`, `vendor`, `target`, and hidden folders are skipped, and at most 200 projects are listed.
 
 ## Dashboard
 
@@ -196,7 +196,7 @@ Everything that happens on your machine.
   - **Filter projects** (the filter icon in the view title) shows **All projects**, only **Git repositories** (projects with a `.git`), or only **Appwrite projects** (projects with an `appwrite.config.json`). The choice is remembered, and the view shows the active filter with counts, such as "Git repositories: 3 of 7".
   - **Sort projects** (the sort icon) orders the list **A–Z** or by **last opened**. The dashboard icon in the title bar opens the dashboard.
   - **Refresh projects** reloads the list, **Remove from list** only removes the sidebar entry (the folder and the remote project stay), and **Open in new window** opens the project in a new window. You can also run **Project Starter: New project** from the Command Palette.
-- **Project root folder and auto add:** set `projectCreator.rootFolder` to the folder that holds your projects. With `projectCreator.autoAdd.enabled` on, every project (a folder with a Git repository or an `appwrite.config.json`, up to three levels deep) that appears in that folder is added to the list automatically. A project you remove from the list is not added again.
+- **Project root folder and auto add:** set `projectCreator.rootFolder` to the folder that holds your projects. With `projectCreator.autoAdd.enabled` on, every project (a folder with a Git repository or an `appwrite.config.json`, including nested Appwrite configs inside a Git repo, up to three levels deep) that appears in that folder is added to the list automatically. A project you remove from the list is not added again.
 - **Delete a site or function locally** with **Local only** (see [Site](#site) and [Function](#function)).
 
 ## Project
@@ -204,6 +204,7 @@ Everything that happens on your machine.
 The Appwrite project behind your folder.
 
 - **Create or connect:** pick an existing Appwrite project, or enter a name and ID for a new one (both default to the project name). The extension tries `appwrite projects create`, then the current CLI command `appwrite organization create-project`. Existing projects are loaded with `appwrite projects list` or `appwrite list-projects`.
+- **Subfolders allowed:** on the Appwrite step of the wizard and when you **Link an Appwrite project** in project details, **Local folder** chooses where `appwrite.config.json` lives relative to the project path (`.` for the project root, or a subfolder such as `backend`). Use **Choose folder** to pick a directory inside the project. When the config is in another folder, that folder can appear as a separate project in the list.
 - **Link later:** project details can connect an Appwrite project (or a Git repository) after the fact.
 - **Sign in:** see [Accounts](#accounts).
 - **First Auth user (optional):** the **Auth-user** step adds a user to the new project with `appwrite users create`. Name and email default to the Appwrite account that is signed in to the CLI. Generate a password (shown on the last screen, so copy it then) or enter one of at least 8 characters. If adding the user fails, the project is still created and the message says to add the user in the Appwrite console.
@@ -248,7 +249,8 @@ The **Database** and **Storage** tabs of the Appwrite tab compare `appwrite.conf
 
 - **Create a repository:** choose an owner (your account or an organization), a name, and public or private. The extension initializes Git, makes the first commit, creates the repository, and pushes `main`.
 - **Clone instead:** pick one of your repositories or paste a clone URL; it is cloned into the new project folder.
-- **Link later:** project details can create or clone a repository for a project that has none yet.
+- **Repository folder:** on the Git step of the wizard and when you **Link a Git repository** in project details, **Repository folder** points to the Git working tree relative to the project (`.` when `.git` is in the project folder, `..` or higher when the project is a subfolder of a monorepo). **Choose folder** may select the monorepo root or any parent that contains the project. **Use existing** only saves that link when a repository is already there.
+- **Link later:** project details can create or clone a repository for a project that has none yet, or link an existing parent repository without changing files.
 - **Sign in and switch accounts:** see [Accounts](#accounts). Creating or linking a repository uses the account that is active there.
 - **Git is optional:** leave **Add GitHub** off on the first step to skip it. Git is the last step of the wizard, after the Appwrite steps.
 
@@ -319,11 +321,11 @@ A missing CLI, a missing login, or an invalid name does not close the wizard. Th
 
 1. Open **Project Starter: for Appwrite & Github Projects** in the activity bar and choose **New project**.
 2. Click a card to choose how to start (see [Start a project](#start-a-project)). For a new project, the first step asks for the folder and the name, plus the **Add Appwrite** and **Add GitHub** switches.
-3. **Appwrite project:** select an existing project or enter a name and ID for a new one. Switch **Add Appwrite** off on the first step to skip all Appwrite steps.
+3. **Appwrite project:** select an existing project or enter a name and ID for a new one. Set **Local folder** if `appwrite.config.json` should not sit in the project root. Switch **Add Appwrite** off on the first step to skip all Appwrite steps.
 4. **Site** and **Function:** answer whether to create each. **Yes** asks for a name and ID, an optional custom domain, then a template, an empty folder, or a Git URL.
 5. **Auth-user:** optionally add a first user.
 6. **Push:** optionally push the created sites and functions to Appwrite.
-7. **Git:** create a repository and push `main`, or clone an existing one. Only shown when **Add GitHub** is on.
+7. **Git:** set **Repository folder** when the Git root is not the project folder (typical in a monorepo). Then create a repository and push `main`, or clone an existing one. Only shown when **Add GitHub** is on.
 
 From an existing Appwrite project or a Git repository, the wizard is shorter; see [Start a project](#start-a-project). Move through it with **Previous** and **Next**.
 

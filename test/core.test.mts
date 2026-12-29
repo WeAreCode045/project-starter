@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mergeProjectConfig, minimalAppwriteConfig } from "../src/services/appwriteConfig.ts";
+import {
+  mergeProjectConfig,
+  minimalAppwriteConfig,
+} from "../src/services/appwriteConfig.ts";
 import { quoteEnv, renderEnvFile } from "../src/services/envFiles.ts";
 import { buildPath } from "../src/services/cliEnv.ts";
 import { removeProject, upsertProject } from "../src/sidebar/projectStore.ts";
@@ -10,6 +13,8 @@ import { normalizeDomain } from "../src/services/templateModel.ts";
 import {
   assertSafeRemoteUrl,
   classifyProjectName,
+  resolveAppwriteLocalDirectory,
+  resolveGitDirectory,
   resolveProjectDirectory,
 } from "../src/services/validation.ts";
 
@@ -23,7 +28,36 @@ test("project names stay in slug form", () => {
 test("project directory cannot escape the root", () => {
   const target = resolveProjectDirectory("/tmp/projects", "demo-app");
   assert.equal(target, "/tmp/projects/demo-app");
-  assert.throws(() => resolveProjectDirectory("/tmp/projects", "../demo"), /slug|invalid|hyphen/i);
+  assert.throws(
+    () => resolveProjectDirectory("/tmp/projects", "../demo"),
+    /slug|invalid|hyphen/i,
+  );
+});
+
+test("appwrite local folder stays inside the project directory", () => {
+  assert.equal(
+    resolveAppwriteLocalDirectory("/tmp/projects/demo-app", "backend"),
+    "/tmp/projects/demo-app/backend",
+  );
+  assert.equal(
+    resolveAppwriteLocalDirectory("/tmp/projects/demo-app", "."),
+    "/tmp/projects/demo-app",
+  );
+  assert.throws(
+    () => resolveAppwriteLocalDirectory("/tmp/projects/demo-app", "../other"),
+    /inside the project/,
+  );
+});
+
+test("git repository folder may point to a parent directory", () => {
+  assert.equal(
+    resolveGitDirectory("/tmp/projects/demo-app", "."),
+    "/tmp/projects/demo-app",
+  );
+  assert.equal(
+    resolveGitDirectory("/tmp/projects/demo-app", ".."),
+    "/tmp/projects",
+  );
 });
 
 test("remote urls reject shell metacharacters", () => {
@@ -31,11 +65,16 @@ test("remote urls reject shell metacharacters", () => {
     assertSafeRemoteUrl("git@github.com:acme/demo.git"),
     "git@github.com:acme/demo.git",
   );
-  assert.throws(() => assertSafeRemoteUrl("https://github.com/acme/demo.git;rm"), /invalid characters/);
+  assert.throws(
+    () => assertSafeRemoteUrl("https://github.com/acme/demo.git;rm"),
+    /invalid characters/,
+  );
 });
 
 test("cli json ignores a leading version banner", () => {
-  const parsed = extractJson('Appwrite CLI\n{"projects":[{"$id":"demo"}]} trailing');
+  const parsed = extractJson(
+    'Appwrite CLI\n{"projects":[{"$id":"demo"}]} trailing',
+  );
   assert.deepEqual(parsed, { projects: [{ $id: "demo" }] });
 });
 
@@ -61,7 +100,11 @@ test("appwrite config keeps template resources when init returns empty arrays", 
   };
   const snapshot = minimalAppwriteConfig(values);
   snapshot.functions = [{ $id: "starter" }];
-  const merged = mergeProjectConfig({ functions: [], tablesDB: [] }, snapshot, values);
+  const merged = mergeProjectConfig(
+    { functions: [], tablesDB: [] },
+    snapshot,
+    values,
+  );
   assert.deepEqual(merged.functions, [{ $id: "starter" }]);
   assert.deepEqual(merged.tablesDB, snapshot.tablesDB);
   assert.equal(merged.projectId, "demo");
@@ -69,17 +112,41 @@ test("appwrite config keeps template resources when init returns empty arrays", 
 
 test("create requests reject an incomplete git selection", () => {
   assert.throws(
-    () => parseCreateRequest({
-      rootFolder: "/tmp/projects",
-      projectName: "demo",
-      useGit: true,
-      scaffold: {
-        site: { setup: "skip", name: "", id: "", templateKey: "", platformKey: "", runtime: "", root: "", entrypoint: "" },
-        function: { setup: "skip", name: "", id: "", templateKey: "", platformKey: "", runtime: "", root: "", entrypoint: "" },
-      },
-      appwrite: { mode: "new", organizationId: "code045" },
-      git: { mode: "new", owner: "bad owner", repoName: "demo", visibility: "private" },
-    }),
+    () =>
+      parseCreateRequest({
+        rootFolder: "/tmp/projects",
+        projectName: "demo",
+        useGit: true,
+        scaffold: {
+          site: {
+            setup: "skip",
+            name: "",
+            id: "",
+            templateKey: "",
+            platformKey: "",
+            runtime: "",
+            root: "",
+            entrypoint: "",
+          },
+          function: {
+            setup: "skip",
+            name: "",
+            id: "",
+            templateKey: "",
+            platformKey: "",
+            runtime: "",
+            root: "",
+            entrypoint: "",
+          },
+        },
+        appwrite: { mode: "new", organizationId: "code045" },
+        git: {
+          mode: "new",
+          owner: "bad owner",
+          repoName: "demo",
+          visibility: "private",
+        },
+      }),
     /Invalid GitHub owner/,
   );
 });
@@ -106,29 +173,56 @@ test("a site can be created by cloning a git url", () => {
   });
   assert.equal(request.scaffold.site.setup, "git");
   assert.equal(request.scaffold.site.id, "web");
-  assert.equal(request.scaffold.site.repository, "https://github.com/acme/web.git");
+  assert.equal(
+    request.scaffold.site.repository,
+    "https://github.com/acme/web.git",
+  );
   assert.throws(
-    () => parseCreateRequest({
-      rootFolder: "/tmp/projects",
-      projectName: "demo",
-      useAppwrite: true,
-      scaffold: {
-        site: { setup: "git", name: "web", id: "web", repository: "https://github.com/acme/web.git;rm" },
-        function: { setup: "skip" },
-      },
-      appwrite: { mode: "skip" },
-    }),
+    () =>
+      parseCreateRequest({
+        rootFolder: "/tmp/projects",
+        projectName: "demo",
+        useAppwrite: true,
+        scaffold: {
+          site: {
+            setup: "git",
+            name: "web",
+            id: "web",
+            repository: "https://github.com/acme/web.git;rm",
+          },
+          function: { setup: "skip" },
+        },
+        appwrite: { mode: "skip" },
+      }),
     /invalid characters/,
   );
 });
 
 test("created projects stay unique by path and newest first", () => {
   const linked = { projectId: "", endpoint: "", organizationId: "" };
-  const first = { name: "demo", path: "/tmp/demo", createdAt: "2026-01-01T00:00:00.000Z", ...linked };
-  const again = { name: "demo-2", path: "/tmp/demo", createdAt: "2026-02-01T00:00:00.000Z", ...linked };
-  const other = { name: "other", path: "/tmp/other", createdAt: "2026-01-02T00:00:00.000Z", ...linked };
+  const first = {
+    name: "demo",
+    path: "/tmp/demo",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    ...linked,
+  };
+  const again = {
+    name: "demo-2",
+    path: "/tmp/demo",
+    createdAt: "2026-02-01T00:00:00.000Z",
+    ...linked,
+  };
+  const other = {
+    name: "other",
+    path: "/tmp/other",
+    createdAt: "2026-01-02T00:00:00.000Z",
+    ...linked,
+  };
   const stored = upsertProject(upsertProject([first], other), again);
-  assert.deepEqual(stored.map((project) => project.name), ["demo-2", "other"]);
+  assert.deepEqual(
+    stored.map((project) => project.name),
+    ["demo-2", "other"],
+  );
   assert.deepEqual(removeProject(stored, "/tmp/other"), [again]);
 });
 

@@ -18,29 +18,76 @@ export async function detectKinds(folder: string): Promise<{ git: boolean; appwr
 
 /**
  * Finds every folder below `root` (and `root` itself) that is a project: it holds a Git repository
- * or an appwrite.config.json. A folder that is a project is not searched further.
+ * or an appwrite.config.json. Inside a Git project, nested Appwrite configs are still found; nested
+ * Git repositories are not.
  */
 export async function findProjects(root: string): Promise<ProjectScan[]> {
   const found: string[] = [];
+  const seen = new Set<string>();
+
+  const add = (folder: string): void => {
+    const resolved = path.resolve(folder);
+    if (seen.has(resolved) || found.length >= MAX_FOUND) {
+      return;
+    }
+    seen.add(resolved);
+    found.push(resolved);
+  };
+
+  const listChildDirectories = async (folder: string): Promise<string[]> => {
+    const entries = await readdir(folder, { withFileTypes: true }).catch(() => []);
+    return entries
+      .filter((entry) => entry.isDirectory() && !entry.name.startsWith(".") && !SKIPPED_FOLDERS.has(entry.name))
+      .sort((left, right) => left.name.localeCompare(right.name))
+      .map((entry) => path.join(folder, entry.name));
+  };
+
+  const searchNestedAppwrite = async (folder: string, depth: number): Promise<void> => {
+    if (found.length >= MAX_FOUND || depth > MAX_SCAN_DEPTH) {
+      return;
+    }
+    const kinds = await detectKinds(folder);
+    if (kinds.git) {
+      return;
+    }
+    if (kinds.appwrite) {
+      add(folder);
+      await searchNestedAppwriteUnder(folder, depth);
+      return;
+    }
+    for (const child of await listChildDirectories(folder)) {
+      await searchNestedAppwrite(child, depth + 1);
+    }
+  };
+
+  const searchNestedAppwriteUnder = async (folder: string, depth: number): Promise<void> => {
+    if (found.length >= MAX_FOUND || depth >= MAX_SCAN_DEPTH) {
+      return;
+    }
+    for (const child of await listChildDirectories(folder)) {
+      await searchNestedAppwrite(child, depth + 1);
+    }
+  };
+
   const visit = async (folder: string, depth: number): Promise<void> => {
-    if (found.length >= MAX_FOUND) {
+    if (found.length >= MAX_FOUND || depth > MAX_SCAN_DEPTH) {
       return;
     }
     const kinds = await detectKinds(folder);
     if (kinds.git || kinds.appwrite) {
-      found.push(folder);
-      return;
-    }
-    if (depth >= MAX_SCAN_DEPTH) {
-      return;
-    }
-    const entries = await readdir(folder, { withFileTypes: true }).catch(() => []);
-    for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
-      if (entry.isDirectory() && !entry.name.startsWith(".") && !SKIPPED_FOLDERS.has(entry.name)) {
-        await visit(path.join(folder, entry.name), depth + 1);
+      add(folder);
+      if (kinds.git) {
+        await searchNestedAppwriteUnder(folder, depth);
+      } else {
+        await searchNestedAppwriteUnder(folder, depth);
       }
+      return;
+    }
+    for (const child of await listChildDirectories(folder)) {
+      await visit(child, depth + 1);
     }
   };
+
   if (!path.isAbsolute(root) || !(await isDirectory(root))) {
     return [];
   }

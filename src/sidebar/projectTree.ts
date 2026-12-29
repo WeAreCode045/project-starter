@@ -1,4 +1,4 @@
-import { access, readFile } from "node:fs/promises";
+import { access } from "node:fs/promises";
 import path from "node:path";
 import * as vscode from "vscode";
 import {
@@ -10,7 +10,7 @@ import {
 } from "./projectStore.js";
 import type { ResourceSummary } from "./projectConfig.js";
 import { parseAlertPrefs, type AlertPrefs } from "../services/projectFlags.js";
-import { detectKinds } from "../services/projectScan.js";
+import { detectProjectKinds } from "../services/gitRoot.js";
 import { WINDOW_LABELS, windowStatus } from "../services/windowRegistry.js";
 
 export type ProjectFilter = "all" | "git" | "appwrite";
@@ -28,6 +28,7 @@ const EXCLUDED_KEY = "projectCreator.excludedFromScans";
 const NON_APPWRITE_KEY = "projectCreator.nonAppwriteProjects";
 const ALERTS_KEY = "projectCreator.projectAlerts";
 const SORT_KEY = "projectCreator.projectSort";
+const GIT_FOLDER_KEY = "projectCreator.gitFolders";
 const DASHBOARD_PREFS_KEY = "projectCreator.dashboardPrefs";
 const OPENED_KEY = "projectCreator.lastOpened";
 
@@ -43,7 +44,10 @@ export interface ProjectKinds {
   appwrite: boolean;
 }
 
-export function matchesFilter(kinds: ProjectKinds, filter: ProjectFilter): boolean {
+export function matchesFilter(
+  kinds: ProjectKinds,
+  filter: ProjectFilter,
+): boolean {
   return filter === "all" || (filter === "git" ? kinds.git : kinds.appwrite);
 }
 
@@ -53,7 +57,9 @@ export class CreatedProjectStore {
   constructor(private readonly context: vscode.ExtensionContext) {}
 
   list(): CreatedProject[] {
-    const stored = this.context.globalState.get<unknown>(CREATED_PROJECTS_STATE_KEY);
+    const stored = this.context.globalState.get<unknown>(
+      CREATED_PROJECTS_STATE_KEY,
+    );
     if (!Array.isArray(stored)) {
       return [];
     }
@@ -61,17 +67,29 @@ export class CreatedProjectStore {
   }
 
   async add(project: CreatedProject): Promise<void> {
-    await this.context.globalState.update(CREATED_PROJECTS_STATE_KEY, upsertProject(this.list(), project));
+    await this.context.globalState.update(
+      CREATED_PROJECTS_STATE_KEY,
+      upsertProject(this.list(), project),
+    );
   }
 
   private paths(key: string): string[] {
     const value = this.context.globalState.get<unknown>(key);
-    return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+    return Array.isArray(value)
+      ? value.filter((item): item is string => typeof item === "string")
+      : [];
   }
 
-  private async setMember(key: string, projectPath: string, member: boolean): Promise<void> {
+  private async setMember(
+    key: string,
+    projectPath: string,
+    member: boolean,
+  ): Promise<void> {
     const rest = this.paths(key).filter((item) => item !== projectPath);
-    await this.context.globalState.update(key, member ? [...rest, projectPath] : rest);
+    await this.context.globalState.update(
+      key,
+      member ? [...rest, projectPath] : rest,
+    );
   }
 
   favourites(): string[] {
@@ -98,13 +116,22 @@ export class CreatedProjectStore {
 
   /** The notification settings of one project (off by default). */
   alertPrefs(projectPath: string): AlertPrefs {
-    const all = this.context.globalState.get<Record<string, unknown>>(ALERTS_KEY) ?? {};
+    const all =
+      this.context.globalState.get<Record<string, unknown>>(ALERTS_KEY) ?? {};
     return parseAlertPrefs(all[projectPath]);
   }
 
   async setAlertPrefs(projectPath: string, prefs: AlertPrefs): Promise<void> {
-    const all = { ...(this.context.globalState.get<Record<string, unknown>>(ALERTS_KEY) ?? {}) };
-    if (prefs.config === "off" && !prefs.git && prefs.configMinutes === 0 && prefs.gitMinutes === 0) {
+    const all = {
+      ...(this.context.globalState.get<Record<string, unknown>>(ALERTS_KEY) ??
+        {}),
+    };
+    if (
+      prefs.config === "off" &&
+      !prefs.git &&
+      prefs.configMinutes === 0 &&
+      prefs.gitMinutes === 0
+    ) {
       delete all[projectPath];
     } else {
       all[projectPath] = prefs;
@@ -113,16 +140,27 @@ export class CreatedProjectStore {
   }
 
   getDashboardPrefs(): { view: string; filter: string } {
-    const value = this.context.globalState.get<{ view?: string; filter?: string }>(DASHBOARD_PREFS_KEY);
-    return { view: value?.view === "grid" ? "grid" : "list", filter: value?.filter ?? "all" };
+    const value = this.context.globalState.get<{
+      view?: string;
+      filter?: string;
+    }>(DASHBOARD_PREFS_KEY);
+    return {
+      view: value?.view === "grid" ? "grid" : "list",
+      filter: value?.filter ?? "all",
+    };
   }
 
   async setDashboardPrefs(view: string, filter: string): Promise<void> {
-    await this.context.globalState.update(DASHBOARD_PREFS_KEY, { view, filter });
+    await this.context.globalState.update(DASHBOARD_PREFS_KEY, {
+      view,
+      filter,
+    });
   }
 
   getSort(): ProjectSort {
-    return this.context.globalState.get<string>(SORT_KEY) === "recent" ? "recent" : "name";
+    return this.context.globalState.get<string>(SORT_KEY) === "recent"
+      ? "recent"
+      : "name";
   }
 
   async setSort(sort: ProjectSort): Promise<void> {
@@ -130,21 +168,32 @@ export class CreatedProjectStore {
   }
 
   private opened(): Record<string, number> {
-    return this.context.globalState.get<Record<string, number>>(OPENED_KEY) ?? {};
+    return (
+      this.context.globalState.get<Record<string, number>>(OPENED_KEY) ?? {}
+    );
   }
 
   async markOpened(projectPath: string): Promise<void> {
-    await this.context.globalState.update(OPENED_KEY, { ...this.opened(), [projectPath]: Date.now() });
+    await this.context.globalState.update(OPENED_KEY, {
+      ...this.opened(),
+      [projectPath]: Date.now(),
+    });
   }
 
   /** The listed projects in the chosen order. Projects never opened sort last when ordering by last opened. */
   sorted(): CreatedProject[] {
     const projects = [...this.list()];
     if (this.getSort() === "name") {
-      return projects.sort((left, right) => left.name.localeCompare(right.name, undefined, { sensitivity: "base" }));
+      return projects.sort((left, right) =>
+        left.name.localeCompare(right.name, undefined, { sensitivity: "base" }),
+      );
     }
     const opened = this.opened();
-    return projects.sort((left, right) => (opened[right.path] ?? 0) - (opened[left.path] ?? 0) || left.name.localeCompare(right.name, undefined, { sensitivity: "base" }));
+    return projects.sort(
+      (left, right) =>
+        (opened[right.path] ?? 0) - (opened[left.path] ?? 0) ||
+        left.name.localeCompare(right.name, undefined, { sensitivity: "base" }),
+    );
   }
 
   setFavourite(projectPath: string, on: boolean): Promise<void> {
@@ -171,7 +220,42 @@ export class CreatedProjectStore {
   async remove(projectPath: string): Promise<void> {
     await this.setMember(FAVOURITES_KEY, projectPath, false);
     await this.setMember(ARCHIVED_KEY, projectPath, false);
-    await this.context.globalState.update(CREATED_PROJECTS_STATE_KEY, removeProject(this.list(), projectPath));
+    const gitFolders = {
+      ...(this.context.globalState.get<Record<string, string>>(
+        GIT_FOLDER_KEY,
+      ) ?? {}),
+    };
+    delete gitFolders[projectPath];
+    await this.context.globalState.update(GIT_FOLDER_KEY, gitFolders);
+    await this.context.globalState.update(
+      CREATED_PROJECTS_STATE_KEY,
+      removeProject(this.list(), projectPath),
+    );
+  }
+
+  gitFolder(projectPath: string): string {
+    const stored =
+      this.context.globalState.get<Record<string, string>>(GIT_FOLDER_KEY) ??
+      {};
+    return typeof stored[projectPath] === "string" &&
+      stored[projectPath].trim().length > 0
+      ? stored[projectPath].trim()
+      : ".";
+  }
+
+  async setGitFolder(projectPath: string, folder: string): Promise<void> {
+    const trimmed = folder.trim() || ".";
+    const all = {
+      ...(this.context.globalState.get<Record<string, string>>(
+        GIT_FOLDER_KEY,
+      ) ?? {}),
+    };
+    if (trimmed === ".") {
+      delete all[projectPath];
+    } else {
+      all[projectPath] = trimmed;
+    }
+    await this.context.globalState.update(GIT_FOLDER_KEY, all);
   }
 }
 
@@ -181,12 +265,22 @@ export class ProjectNode extends vscode.TreeItem {
   readonly nodeKind = "project" as const;
   readonly projectPath: string;
 
-  constructor(readonly project: CreatedProject, exists: boolean, readonly kinds: ProjectKinds = { git: false, appwrite: false }) {
+  constructor(
+    readonly project: CreatedProject,
+    exists: boolean,
+    readonly kinds: ProjectKinds = { git: false, appwrite: false },
+  ) {
     super(project.name, vscode.TreeItemCollapsibleState.None);
     this.projectPath = project.path;
-    const badges = [kinds.git ? "Git" : "", kinds.appwrite ? "Appwrite" : ""].filter((badge) => badge.length > 0).join(" + ");
+    const badges = [kinds.git ? "Git" : "", kinds.appwrite ? "Appwrite" : ""]
+      .filter((badge) => badge.length > 0)
+      .join(" + ");
     const open = windowStatus(project.path);
-    this.description = exists ? [open === "none" ? "" : WINDOW_LABELS[open], badges, project.path].filter((part) => part.length > 0).join(" · ") : "folder missing";
+    this.description = exists
+      ? [open === "none" ? "" : WINDOW_LABELS[open], badges, project.path]
+          .filter((part) => part.length > 0)
+          .join(" · ")
+      : "folder missing";
     this.tooltip = project.path;
     this.contextValue = "createdProject";
     this.iconPath = new vscode.ThemeIcon(exists ? "folder" : "warning");
@@ -205,9 +299,14 @@ export class GroupNode extends vscode.TreeItem {
     readonly projectPath: string,
     readonly group: "sites" | "functions",
   ) {
-    super(group === "sites" ? "Sites" : "Functions", vscode.TreeItemCollapsibleState.Expanded);
+    super(
+      group === "sites" ? "Sites" : "Functions",
+      vscode.TreeItemCollapsibleState.Expanded,
+    );
     this.contextValue = group === "sites" ? "siteGroup" : "functionGroup";
-    this.iconPath = new vscode.ThemeIcon(group === "sites" ? "globe" : "symbol-method");
+    this.iconPath = new vscode.ThemeIcon(
+      group === "sites" ? "globe" : "symbol-method",
+    );
   }
 }
 
@@ -220,9 +319,12 @@ export class ResourceNode extends vscode.TreeItem {
     readonly resource: ResourceSummary,
   ) {
     super(resource.name, vscode.TreeItemCollapsibleState.None);
-    this.description = resource.providerBranch || resource.gitRemote || resource.path;
+    this.description =
+      resource.providerBranch || resource.gitRemote || resource.path;
     this.contextValue = group === "sites" ? "siteResource" : "functionResource";
-    this.iconPath = new vscode.ThemeIcon(resource.gitLinked ? "git-branch" : "file");
+    this.iconPath = new vscode.ThemeIcon(
+      resource.gitLinked ? "git-branch" : "file",
+    );
     this.command = {
       command: "projectCreator.openResourceDetails",
       title: "Open details",
@@ -231,12 +333,18 @@ export class ResourceNode extends vscode.TreeItem {
   }
 }
 
-export class CreatedProjectsTree implements vscode.TreeDataProvider<SidebarNode>, vscode.Disposable {
+export class CreatedProjectsTree
+  implements vscode.TreeDataProvider<SidebarNode>, vscode.Disposable
+{
   private readonly changes = new vscode.EventEmitter<SidebarNode | undefined>();
   readonly onDidChangeTreeData = this.changes.event;
 
   /** Set by the extension so the view can show the active filter and counts. */
-  onSummary: (summary: { shown: number; total: number; filter: ProjectFilter }) => void = () => undefined;
+  onSummary: (summary: {
+    shown: number;
+    total: number;
+    filter: ProjectFilter;
+  }) => void = () => undefined;
 
   constructor(private readonly store: CreatedProjectStore) {}
 
@@ -254,14 +362,26 @@ export class CreatedProjectsTree implements vscode.TreeDataProvider<SidebarNode>
 
   async getChildren(): Promise<SidebarNode[]> {
     const projects = this.store.sorted();
-    void vscode.commands.executeCommand("setContext", "projectCreator.hasProjects", projects.length > 0);
+    void vscode.commands.executeCommand(
+      "setContext",
+      "projectCreator.hasProjects",
+      projects.length > 0,
+    );
     const filter = this.store.getFilter();
     const nonAppwrite = new Set(this.store.nonAppwrite());
-    const nodes = await Promise.all(projects.map(async (project) => {
-      const exists = await pathExists(project.path);
-      const kinds = exists ? await detectKinds(project.path) : { git: false, appwrite: false };
-      return new ProjectNode(project, exists, nonAppwrite.has(project.path) ? { ...kinds, appwrite: false } : kinds);
-    }));
+    const nodes = await Promise.all(
+      projects.map(async (project) => {
+        const exists = await pathExists(project.path);
+        const kinds = exists
+          ? await detectProjectKinds(project.path)
+          : { git: false, appwrite: false };
+        return new ProjectNode(
+          project,
+          exists,
+          nonAppwrite.has(project.path) ? { ...kinds, appwrite: false } : kinds,
+        );
+      }),
+    );
     const shown = nodes.filter((node) => matchesFilter(node.kinds, filter));
     this.onSummary({ shown: shown.length, total: nodes.length, filter });
     return shown;
@@ -269,13 +389,8 @@ export class CreatedProjectsTree implements vscode.TreeDataProvider<SidebarNode>
 }
 
 export async function readGitRemote(projectPath: string): Promise<string> {
-  try {
-    const config = await readFile(path.join(projectPath, ".git", "config"), "utf8");
-    const match = config.match(/\[remote "origin"\][^\[]*url\s*=\s*(\S+)/);
-    return match?.[1] ?? "";
-  } catch {
-    return "";
-  }
+  const { readGitRemoteForProject } = await import("../services/gitRoot.js");
+  return readGitRemoteForProject(projectPath);
 }
 
 async function pathExists(target: string): Promise<boolean> {

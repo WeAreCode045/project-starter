@@ -2,7 +2,7 @@
   "name": "project-starter",
   "displayName": "Project Starter: for Appwrite & Github Projects",
   "description": "A project starter to quickly create, connect, or manage projects. Create or connect Appwrite projects, sites, and functions. Load Appwrite and GitHub setups from catalog templates and GitHub repositories, without the use of annoying terminal commands.",
-  "version": "3.5.0",
+  "version": "3.6.0",
   "publisher": "code045",
   "license": "MIT",
   "icon": "images/icon.png",
@@ -15,7 +15,7 @@
   },
   "homepage": "https://github.com/WeAreCode045/project-starter#readme",
   "engines": {
-    "vscode": "^1.90.0"
+    "vscode": "^1.150.0"
   },
   "categories": [
     "Other"
@@ -151,12 +151,12 @@
         "projectCreator.autoAdd.enabled": {
           "type": "boolean",
           "default": false,
-          "description": "Automatically add projects (folders with a Git repository or an appwrite.config.json) that appear in the project root folder (setting \"Root Folder\"). A project you remove from the list is not added again."
+          "description": "Automatically add projects (folders with a Git repository or an appwrite.config.json, including nested Appwrite configs inside a Git repository) that appear in the project root folder (setting \"Root Folder\"). A project you remove from the list is not added again."
         },
         "projectCreator.rootFolder": {
           "type": "string",
           "default": "",
-          "description": "Absolute path of the project root folder. The Tools view clones and creates projects here, and automatic adding watches it for new projects (subfolders up to three levels deep). A leading ~ is the home folder."
+          "description": "Absolute path of the project root folder. The Tools view clones and creates projects here, and automatic adding watches it for new projects (subfolders up to three levels deep, including nested appwrite.config.json inside Git repos). A leading ~ is the home folder."
         },
         "projectCreator.alerts.config.intervalMinutes": {
           "type": "number",
@@ -323,12 +323,13 @@
     "test": "node esbuild.mjs --tests && node --test dist/test/*.cjs"
   },
   "devDependencies": {
-    "@types/node": "^22.15.21",
-    "@types/vscode": "^1.90.0",
-    "esbuild": "^0.25.5",
-    "typescript": "^5.8.3"
+    "@types/node": "^26.6.12",
+    "@types/vscode": "^1.150.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.1.2"
   },
   "sponsor": {
     "url": "https://github.com/sponsors/WeAreCode045"
-  }
+  },
+  "packageManager": "pnpm@12.26.0"
 }

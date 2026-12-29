@@ -244,18 +244,19 @@ export interface NameValidation {
 
 export type AppwriteSelection =
   | { mode: "skip" }
-  | { mode: "new"; organizationId: string; name: string; id: string }
+  | { mode: "new"; organizationId: string; name: string; id: string; localFolder?: string }
   | {
       mode: "existing";
       projectId: string;
       endpoint: string;
       organizationId: string;
+      localFolder?: string;
     };
 
 export type GitSelection =
-  | { mode: "new"; owner: string; repoName: string; visibility: "public" | "private" }
-  | { mode: "clone"; remoteUrl: string }
-  | { mode: "none" };
+  | { mode: "new"; owner: string; repoName: string; visibility: "public" | "private"; repositoryFolder?: string }
+  | { mode: "clone"; remoteUrl: string; repositoryFolder?: string }
+  | { mode: "none"; repositoryFolder?: string };
 
 export interface FirstUserSelection {
   enabled: boolean;
@@ -283,6 +284,8 @@ export interface CreateProjectRequest {
 export type HostToWebview =
   | { type: "init"; payload: InitPayload }
   | { type: "folderPicked"; path: string }
+  | { type: "appwriteLocalFolderPicked"; path: string }
+  | { type: "gitRepositoryFolderPicked"; path: string }
   | { type: "nameFixed"; name: string }
   | { type: "savedConnections"; payload: SavedConnection[] }
   | { type: "login"; provider: "appwrite" | "github"; status: "waiting" | "done" | "error" | "idle"; code?: string; url?: string; message?: string }
@@ -302,6 +305,8 @@ export type HostToWebview =
 export type WebviewToHost =
   | { type: "ready" }
   | { type: "pickFolder" }
+  | { type: "pickAppwriteLocalFolder"; basePath: string }
+  | { type: "pickGitRepositoryFolder"; basePath: string }
   | { type: "validateName"; rootFolder: string; projectName: string; intent: "create" | "add" | "import" }
   | { type: "scanFolder"; path: string }
   | { type: "scanFolders"; path: string }

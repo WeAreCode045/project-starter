@@ -194,7 +194,13 @@ function parseAppwrite(value: unknown): CreateProjectRequest["appwrite"] {
     if (!name) {
       throw new Error("Enter a name for the Appwrite project.");
     }
-    return { mode: "new", organizationId, name, id: resourceIdFromName(name, readString(record ?? {}, "id")) };
+    return {
+      mode: "new",
+      organizationId,
+      name,
+      id: resourceIdFromName(name, readString(record ?? {}, "id")),
+      localFolder: readAppwriteLocalFolder(record),
+    };
   }
   if (mode === "existing") {
     const projectId = readString(record ?? {}, "projectId");
@@ -206,19 +212,35 @@ function parseAppwrite(value: unknown): CreateProjectRequest["appwrite"] {
       projectId,
       endpoint: assertEndpoint(readString(record ?? {}, "endpoint")),
       organizationId: readString(record ?? {}, "organizationId"),
+      localFolder: readAppwriteLocalFolder(record),
     };
   }
   throw new Error("Choose how Appwrite should be connected.");
 }
 
+function readAppwriteLocalFolder(record: Record<string, unknown> | undefined): string {
+  const localFolder = readString(record ?? {}, "localFolder");
+  return localFolder.trim() || ".";
+}
+
+function readGitRepositoryFolder(record: Record<string, unknown> | undefined): string {
+  const folder = readString(record ?? {}, "repositoryFolder");
+  return folder.trim() || ".";
+}
+
 function parseGit(value: unknown): CreateProjectRequest["git"] {
   const record = asRecord(value);
   const mode = record ? readString(record, "mode") : "";
+  const repositoryFolder = readGitRepositoryFolder(record ?? undefined);
   if (mode === "none") {
-    return { mode: "none" };
+    return { mode: "none", repositoryFolder };
   }
   if (mode === "clone") {
-    return { mode: "clone", remoteUrl: assertSafeRemoteUrl(readString(record ?? {}, "remoteUrl")) };
+    return {
+      mode: "clone",
+      remoteUrl: assertSafeRemoteUrl(readString(record ?? {}, "remoteUrl")),
+      repositoryFolder,
+    };
   }
   if (mode === "new") {
     const owner = readString(record ?? {}, "owner");
@@ -229,7 +251,7 @@ function parseGit(value: unknown): CreateProjectRequest["git"] {
     if (visibility !== "public" && visibility !== "private") {
       throw new Error("Choose public or private.");
     }
-    return { mode: "new", owner, repoName, visibility };
+    return { mode: "new", owner, repoName, visibility, repositoryFolder };
   }
   throw new Error("Choose a Git option.");
 }

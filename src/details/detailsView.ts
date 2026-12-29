@@ -1,14 +1,33 @@
 import type * as vscode from "vscode";
 import { loadAppwriteSnapshot } from "../services/appwriteService.js";
-import { readProjectSettings, type ProjectSettings, type ResourceSummary } from "../sidebar/projectConfig.js";
+import {
+  readProjectSettings,
+  type ProjectSettings,
+  type ResourceSummary,
+} from "../sidebar/projectConfig.js";
+import {
+  gitRepositoryDirectory,
+  storedGitFolder,
+} from "../services/gitRoot.js";
 import { readGitRemote } from "../sidebar/projectTree.js";
 import path from "node:path";
-import { ENV_FILES, readEnvFiles, type EnvFileInfo } from "../services/envVars.js";
+import {
+  ENV_FILES,
+  readEnvFiles,
+  type EnvFileInfo,
+} from "../services/envVars.js";
 import { readNoindex } from "../services/siteSeo.js";
 import { getAlertPrefs, isNonAppwrite } from "../services/projectFlags.js";
 import { appwriteConsoleUrl, githubWebUrl } from "./externalLinks.js";
 
-type Mode = { kind: "project"; projectPath: string } | { kind: "resource"; projectPath: string; group: "sites" | "functions"; id: string };
+type Mode =
+  | { kind: "project"; projectPath: string }
+  | {
+      kind: "resource";
+      projectPath: string;
+      group: "sites" | "functions";
+      id: string;
+    };
 
 const DETAILS_CSS = `
 :root { color-scheme: light dark; }
@@ -271,13 +290,15 @@ window.addEventListener("message", (event) => {
     return;
   }
   if (data && data.type === "domainsHtml") { const box = document.querySelector("[data-domains]"); if (box) box.innerHTML = data.html; if (data.clear) { const field = document.querySelector("[data-new-domain]"); if (field) field.value = ""; } return; }
+  if (data && data.type === "appwriteFolderPicked") { const field = document.querySelector('form[data-type=linkAppwrite] [name=localFolder]'); if (field) field.value = data.path || "."; return; }
+  if (data && data.type === "gitFolderPicked") { const field = document.querySelector('form[data-type=linkGit] [name=gitFolder]'); if (field) field.value = data.path || "."; return; }
   if (!data || data.type !== "schemaHtml") return;
   for (const scope of ["database", "storage"]) {
     const box = document.querySelector("[data-schema=" + scope + "]");
     if (box && typeof data[scope] === "string") box.innerHTML = data[scope];
   }
 });
-const DIRECT = ["gitPull", "listPush", "listPull", "openDomain", "resourcePush", "resourcePull", "domainsRefresh", "addDomain", "removeDomain", "recheck", "dashboard", "align", "back", "add", "open", "delete", "openWindow", "openConsole", "openRepo", "scanFolder", "toggleAppwrite"];
+const DIRECT = ["gitPull", "listPush", "listPull", "openDomain", "resourcePush", "resourcePull", "domainsRefresh", "addDomain", "removeDomain", "recheck", "dashboard", "align", "back", "add", "open", "delete", "openWindow", "openConsole", "openRepo", "scanFolder", "pickAppwriteFolder", "pickGitFolder", "toggleAppwrite"];
 showTabs();
 showEnvFile();
 document.body.addEventListener("change", (event) => {
@@ -374,7 +395,17 @@ if (document.querySelector("[data-resource-list]")) vscode.postMessage({ type: "
 if (document.querySelector("[data-domains]")) vscode.postMessage({ type: "domainsReady" });
 `;
 
-export function renderDomains(domains: ReadonlyArray<{ id: string; trigger: string; domain: string; type: string; status: string }> | string): string {
+export function renderDomains(
+  domains:
+    | ReadonlyArray<{
+        id: string;
+        trigger: string;
+        domain: string;
+        type: string;
+        status: string;
+      }>
+    | string,
+): string {
   const head = `<div class="card-head"><h3>Domains</h3><div class="card-tools"><button type="button" class="secondary" data-action="domainsRefresh">Refresh</button></div></div>`;
   if (typeof domains === "string") {
     return `${head}<p class="empty">${escapeText(domains)}</p>`;
@@ -385,17 +416,55 @@ export function renderDomains(domains: ReadonlyArray<{ id: string; trigger: stri
   return `${head}<ul class="schema-list">${domains.map((item) => `<li class="schema-item"><div><button type="button" class="link" data-action="openDomain" data-domain="${escapeAttr(item.domain)}" title="Open https://${escapeAttr(item.domain)} in the browser"><code>${escapeText(item.domain)}</code></button><span class="state">${escapeText([item.type, item.status].filter(Boolean).join(" · "))}</span></div>${item.trigger === "deployment" || !item.id ? "" : `<button type="button" class="secondary" data-action="removeDomain" data-id="${escapeAttr(item.id)}" data-domain="${escapeAttr(item.domain)}">Remove</button>`}</li>`).join("")}</ul>`;
 }
 
-export async function renderDetails(mode: Mode, nonce: string, webview: vscode.Webview): Promise<string> {
-  const settings = await readProjectSettings(mode.projectPath, await readGitRemote(mode.projectPath));
-  const resource = mode.kind === "resource"
-    ? (mode.group === "sites" ? settings.sites : settings.functions).find((item) => item.id === mode.id)
-    : undefined;
-  const envDirectory = mode.kind === "project" ? mode.projectPath : resource?.path ? path.join(mode.projectPath, resource.path) : "";
+export async function renderDetails(
+  mode: Mode,
+  nonce: string,
+  webview: vscode.Webview,
+): Promise<string> {
+  const settings = await readProjectSettings(
+    mode.projectPath,
+    await readGitRemote(mode.projectPath),
+  );
+  const resource =
+    mode.kind === "resource"
+      ? (mode.group === "sites" ? settings.sites : settings.functions).find(
+          (item) => item.id === mode.id,
+        )
+      : undefined;
+  const envDirectory =
+    mode.kind === "project"
+      ? mode.projectPath
+      : resource?.path
+        ? path.join(mode.projectPath, resource.path)
+        : "";
   const envFiles = envDirectory ? await readEnvFiles(envDirectory) : [];
-  const env = envCard(settings, mode.kind === "project" ? "project" : mode.group, envDirectory ? path.relative(mode.projectPath, envDirectory) || "." : "", envFiles);
-  const body = mode.kind === "project"
-    ? await projectPage(settings, mode.projectPath, env)
-    : resourcePage(settings, mode.group, mode.id, env, mode.group === "sites" && resource?.path ? await readNoindex(path.join(mode.projectPath, resource.path), resource.outputDirectory).catch(() => false) : false);
+  const env = envCard(
+    settings,
+    mode.kind === "project" ? "project" : mode.group,
+    envDirectory ? path.relative(mode.projectPath, envDirectory) || "." : "",
+    envFiles,
+  );
+  const gitFolder =
+    mode.kind === "project" ? storedGitFolder(mode.projectPath) : ".";
+  const gitRoot =
+    mode.kind === "project"
+      ? await gitRepositoryDirectory(mode.projectPath)
+      : "";
+  const body =
+    mode.kind === "project"
+      ? await projectPage(settings, mode.projectPath, env, gitFolder, gitRoot)
+      : resourcePage(
+          settings,
+          mode.group,
+          mode.id,
+          env,
+          mode.group === "sites" && resource?.path
+            ? await readNoindex(
+                path.join(mode.projectPath, resource.path),
+                resource.outputDirectory,
+              ).catch(() => false)
+            : false,
+        );
   const csp = `default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'`;
   return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><style>${DETAILS_CSS}</style></head><body>${body}<script nonce="${nonce}">${SCRIPT}</script></body></html>`;
 }
@@ -414,11 +483,21 @@ const ICONS = {
   pen: `<svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M11.2 1.8 14.2 4.8 5.5 13.5 2 14l.5-3.5 8.7-8.7Z"/></svg>`,
 };
 
-function iconButton(action: string, label: string, icon: string, attrs = "", secondary = true): string {
+function iconButton(
+  action: string,
+  label: string,
+  icon: string,
+  attrs = "",
+  secondary = true,
+): string {
   return `<button class="icon ${secondary ? "secondary" : "ghost"}" type="button" data-action="${action}"${attrs} title="${label}" aria-label="${label}">${icon}</button>`;
 }
 
-function tabList(key: "tab" | "subtab" | "rtab" | "gtab", tabs: Array<[string, string]>, sub = false): string {
+function tabList(
+  key: "tab" | "subtab" | "rtab" | "gtab",
+  tabs: Array<[string, string]>,
+  sub = false,
+): string {
   return `<div class="tabs${sub ? " sub" : ""}" role="tablist">${tabs.map(([value, label]) => `<button type="button" class="tab" role="tab" data-${key}="${value}" aria-selected="false">${label}</button>`).join("")}</div>`;
 }
 
@@ -431,57 +510,157 @@ function editableTitle(name: string, leading = ""): string {
   return `<div class="title-row">${leading}<h1 data-title>${escapeText(name)}</h1>${iconButton("editTitle", "Rename", ICONS.pen, "", false)}<form class="title-edit" data-type="rename" hidden><input name="name" value="${escapeAttr(name)}" aria-label="Name"><button type="button" data-action="send">Save</button><button type="button" class="secondary" data-action="cancelTitle">Cancel</button></form></div>`;
 }
 
-async function projectPage(settings: Awaited<ReturnType<typeof readProjectSettings>>, projectPath: string, env: string): Promise<string> {
+async function projectPage(
+  settings: Awaited<ReturnType<typeof readProjectSettings>>,
+  projectPath: string,
+  env: string,
+  gitFolder: string,
+  gitRoot: string,
+): Promise<string> {
   const snapshot = await loadAppwriteSnapshot().catch(() => undefined);
-  const projects = (snapshot?.projects ?? []).map((project) => `<option value="${escapeAttr(project.id)}">${escapeText(project.name)}</option>`).join("");
-  const orgs = (snapshot?.organizations ?? []).map((org) => `<option value="${escapeAttr(org.id)}">${escapeText(org.name)}</option>`).join("");
+  const projects = (snapshot?.projects ?? [])
+    .map(
+      (project) =>
+        `<option value="${escapeAttr(project.id)}">${escapeText(project.name)}</option>`,
+    )
+    .join("");
+  const orgs = (snapshot?.organizations ?? [])
+    .map(
+      (org) =>
+        `<option value="${escapeAttr(org.id)}">${escapeText(org.name)}</option>`,
+    )
+    .join("");
   const plain = isNonAppwrite(projectPath);
-  const appwriteAlerts = plain || !settings.projectId ? "" : alertCard("Appwrite", projectPath);
+  const appwriteAlerts =
+    plain || !settings.projectId ? "" : alertCard("Appwrite", projectPath);
   const gitAlerts = settings.gitRemote ? alertCard("GitHub", projectPath) : "";
   const github = githubWebUrl(settings.gitRemote);
+  const gitFolderField = field(
+    "Repository folder",
+    `<div class="row"><input name="gitFolder" value="${escapeAttr(gitFolder)}" placeholder="." aria-label="Repository folder"><button type="button" class="secondary" data-action="pickGitFolder">Choose folder</button></div><p class="hint">Folder of the Git repository relative to this project (use <code>.</code> for the project folder or <code>..</code> for a parent).</p>`,
+  );
   const git = settings.gitRemote
-    ? `<section class="card"><div class="card-head"><h2>Git</h2><div class="card-tools">${github ? iconButton("openRepo", "Open the repository on GitHub", ICONS.console) : ""}</div></div><dl class="facts"><div><dt>Remote</dt><dd><code>${escapeText(settings.gitRemote)}</code></dd></div></dl></section>`
-    : `${notLinked("Git repository")}<form class="card" data-type="linkGit"><div class="card-head"><h2>Link a Git repository</h2></div>${field("Action", `<select name="mode"><option value="new">Create</option><option value="clone">Clone</option></select>`)}${grid(field("Owner", input("owner", "")), field("Repository", input("repoName", "")))}${field("Visibility", `<select name="visibility"><option value="private">Private</option><option value="public">Public</option></select>`)}${field("Clone URL", input("remoteUrl", "", "https://github.com/owner/repo.git"))}<div class="actions"><button type="button" data-action="send">Link</button></div></form>`;
+    ? `<section class="card"><div class="card-head"><h2>Git</h2><div class="card-tools">${github ? iconButton("openRepo", "Open the repository on GitHub", ICONS.console) : ""}</div></div><dl class="facts"><div><dt>Remote</dt><dd><code>${escapeText(settings.gitRemote)}</code></dd></div>${gitRoot ? `<div><dt>Repository</dt><dd><code>${escapeText(gitRoot)}</code></dd></div>` : ""}${gitFolder !== "." ? `<div><dt>Linked as</dt><dd><code>${escapeText(gitFolder)}</code></dd></div>` : ""}</dl></section>`
+    : `${notLinked("Git repository")}<form class="card" data-type="linkGit"><div class="card-head"><h2>Link a Git repository</h2></div>${field("Action", `<select name="mode"><option value="existing">Use existing</option><option value="new">Create</option><option value="clone">Clone</option></select>`)}${gitFolderField}<hr class="divider">${grid(field("Owner", input("owner", "")), field("Repository", input("repoName", "")))}${field("Visibility", `<select name="visibility"><option value="private">Private</option><option value="public">Public</option></select>`)}${field("Clone URL", input("remoteUrl", "", "https://github.com/owner/repo.git"))}<div class="actions"><button type="button" data-action="send">Link</button></div></form>`;
   const consoleUrl = appwriteConsoleUrl(settings.endpoint, settings.projectId);
   const appwrite = settings.projectId
     ? `<section class="card"><div class="card-head"><h2>Appwrite project</h2><div class="card-tools">${iconButton("align", "Align Appwrite config", ICONS.align)}${consoleUrl ? iconButton("openConsole", "Open the project in the Appwrite console", ICONS.console, ' data-kind="project"') : ""}</div></div><dl class="facts"><div><dt>Project</dt><dd><code>${escapeText(settings.projectId)}</code></dd></div><div><dt>Endpoint</dt><dd><code>${escapeText(settings.endpoint) || "—"}</code></dd></div><div><dt>Organization</dt><dd><code>${escapeText(settings.organizationId) || "—"}</code></dd></div></dl></section>`
-    : `${notLinked("Appwrite project")}<form class="card" data-type="linkAppwrite"><div class="card-head"><h2>Link an Appwrite project</h2></div>${field("Action", `<select name="mode"><option value="existing">Choose existing</option><option value="new">Create new</option></select>`)}${field("Existing project", `<select name="projectId"><option value="">Choose</option>${projects}</select>`)}<hr class="divider">${grid(field("Organization", `<select name="organizationId"><option value="">Choose</option>${orgs}</select>`), field("Name", input("name", settings.projectName)))}${field("ID", input("id", settings.projectName))}<div class="actions"><button type="button" data-action="send">Link</button></div></form>`;
-  const subtabs = tabList("subtab", [["functions", "Functions"], ["sites", "Sites"], ["database", "Database"], ["storage", "Storage"], ["env", "Environment variables"], ["alerts", "Notifications"]], true);
-  return `<main><header class="page-head"><div><p class="eyebrow">Project</p>${editableTitle(settings.projectName, iconButton("dashboard", "Back to dashboard", ICONS.back, "", false))}<p class="lede">${escapeText(projectPath)}</p></div><div class="head-actions"><label class="check"><input type="checkbox" data-toggle-appwrite${plain ? " checked" : ""}> Not an Appwrite project</label>${iconButton("recheck", "Re-check the project: fill in what is missing and clear what no longer exists", ICONS.recheck)}${iconButton("openWindow", "Open in new window", ICONS.window)}${iconButton("removeProject", "Remove project…", ICONS.trash)}</div></header>${removePanel(settings, projectPath)}${tabList("tab", plain ? [["github", "GitHub"]] : [["appwrite", "Appwrite"], ["github", "GitHub"]])}${plain ? "" : `<div class="tab-panel" role="tabpanel" data-tab-panel="appwrite">${divergenceNotice("appwrite", true)}${appwrite}${subtabs}<div role="tabpanel" data-subtab-panel="functions">${resourceColumn("Functions", "function", settings.functions)}</div><div role="tabpanel" data-subtab-panel="sites">${resourceColumn("Sites", "site", settings.sites)}</div><div role="tabpanel" data-subtab-panel="database"><section class="card" data-schema="database"><p class="empty">Loading…</p></section></div><div role="tabpanel" data-subtab-panel="storage"><section class="card" data-schema="storage"><p class="empty">Loading…</p></section></div><div role="tabpanel" data-subtab-panel="env">${env}</div><div role="tabpanel" data-subtab-panel="alerts">${appwriteAlerts}</div></div>`}<div class="tab-panel" role="tabpanel" data-tab-panel="github">${divergenceNotice("github", false)}${gitAlerts ? `${tabList("gtab", [["repo", "Repository"], ["alerts", "Notifications"]], true)}<div role="tabpanel" data-gtab-panel="repo">${git}</div><div role="tabpanel" data-gtab-panel="alerts">${gitAlerts}</div>` : git}</div></main>`;
+    : `${notLinked("Appwrite project")}<form class="card" data-type="linkAppwrite"><div class="card-head"><h2>Link an Appwrite project</h2></div>${field("Action", `<select name="mode"><option value="existing">Choose existing</option><option value="new">Create new</option></select>`)}${field("Existing project", `<select name="projectId"><option value="">Choose</option>${projects}</select>`)}${field("Local folder", `<div class="row"><input name="localFolder" value="." placeholder="backend" aria-label="Local folder"><button type="button" class="secondary" data-action="pickAppwriteFolder">Choose folder</button></div><p class="hint">Folder inside this project for appwrite.config.json (use . for the project root).</p>`)}<hr class="divider">${grid(field("Organization", `<select name="organizationId"><option value="">Choose</option>${orgs}</select>`), field("Name", input("name", settings.projectName)))}${field("ID", input("id", settings.projectName))}<div class="actions"><button type="button" data-action="send">Link</button></div></form>`;
+  const subtabs = tabList(
+    "subtab",
+    [
+      ["functions", "Functions"],
+      ["sites", "Sites"],
+      ["database", "Database"],
+      ["storage", "Storage"],
+      ["env", "Environment variables"],
+      ["alerts", "Notifications"],
+    ],
+    true,
+  );
+  return `<main><header class="page-head"><div><p class="eyebrow">Project</p>${editableTitle(settings.projectName, iconButton("dashboard", "Back to dashboard", ICONS.back, "", false))}<p class="lede">${escapeText(projectPath)}</p></div><div class="head-actions"><label class="check"><input type="checkbox" data-toggle-appwrite${plain ? " checked" : ""}> Not an Appwrite project</label>${iconButton("recheck", "Re-check the project: fill in what is missing and clear what no longer exists", ICONS.recheck)}${iconButton("openWindow", "Open in new window", ICONS.window)}${iconButton("removeProject", "Remove project…", ICONS.trash)}</div></header>${removePanel(settings, projectPath)}${tabList(
+    "tab",
+    plain
+      ? [["github", "GitHub"]]
+      : [
+          ["appwrite", "Appwrite"],
+          ["github", "GitHub"],
+        ],
+  )}${plain ? "" : `<div class="tab-panel" role="tabpanel" data-tab-panel="appwrite">${divergenceNotice("appwrite", true)}${appwrite}${subtabs}<div role="tabpanel" data-subtab-panel="functions">${resourceColumn("Functions", "function", settings.functions)}</div><div role="tabpanel" data-subtab-panel="sites">${resourceColumn("Sites", "site", settings.sites)}</div><div role="tabpanel" data-subtab-panel="database"><section class="card" data-schema="database"><p class="empty">Loading…</p></section></div><div role="tabpanel" data-subtab-panel="storage"><section class="card" data-schema="storage"><p class="empty">Loading…</p></section></div><div role="tabpanel" data-subtab-panel="env">${env}</div><div role="tabpanel" data-subtab-panel="alerts">${appwriteAlerts}</div></div>`}<div class="tab-panel" role="tabpanel" data-tab-panel="github">${divergenceNotice("github", false)}${
+    gitAlerts
+      ? `${tabList(
+          "gtab",
+          [
+            ["repo", "Repository"],
+            ["alerts", "Notifications"],
+          ],
+          true,
+        )}<div role="tabpanel" data-gtab-panel="repo">${git}</div><div role="tabpanel" data-gtab-panel="alerts">${gitAlerts}</div>`
+      : git
+  }</div></main>`;
 }
 
 /** The notification settings of one linked service, as a card with an on/off toggle. */
 /** A hidden warning at the top of a tab; the panel fills it in once it has compared local with remote. */
-function divergenceNotice(scope: "appwrite" | "github", align: boolean): string {
+function divergenceNotice(
+  scope: "appwrite" | "github",
+  align: boolean,
+): string {
   return `<div class="notice" role="alert" data-divergence="${scope}" hidden><span><strong>Your local version differs from the remote version.</strong> <span data-divergence-text></span></span>${align ? iconButton("align", "Align Appwrite config", ICONS.align) : iconButton("gitPull", "Pull from GitHub to update the local repository", ICONS.pull, " data-pull hidden")}</div>`;
 }
 
-function alertCard(service: "Appwrite" | "GitHub", projectPath: string): string {
+function alertCard(
+  service: "Appwrite" | "GitHub",
+  projectPath: string,
+): string {
   const prefs = getAlertPrefs(projectPath);
   const appwrite = service === "Appwrite";
   const on = appwrite ? prefs.config !== "off" : prefs.git;
   const toggle = appwrite ? "data-alert-on-config" : "data-alert-on-git";
-  const minutes = field("Check every (minutes)", `<input type="number" min="5" step="1" data-${appwrite ? "alert-config-minutes" : "alert-git-minutes"} value="${(appwrite ? prefs.configMinutes : prefs.gitMinutes) > 0 ? (appwrite ? prefs.configMinutes : prefs.gitMinutes) : ""}" placeholder="${appwrite ? 60 : 15}"${on ? "" : " disabled"} aria-label="Minutes between checks">`);
+  const minutes = field(
+    "Check every (minutes)",
+    `<input type="number" min="5" step="1" data-${appwrite ? "alert-config-minutes" : "alert-git-minutes"} value="${(appwrite ? prefs.configMinutes : prefs.gitMinutes) > 0 ? (appwrite ? prefs.configMinutes : prefs.gitMinutes) : ""}" placeholder="${appwrite ? 60 : 15}"${on ? "" : " disabled"} aria-label="Minutes between checks">`,
+  );
   const mode = prefs.config === "off" ? "notify" : prefs.config;
-  const option = (value: string, label: string): string => `<option value="${value}"${mode === value ? " selected" : ""}>${label}</option>`;
+  const option = (value: string, label: string): string =>
+    `<option value="${value}"${mode === value ? " selected" : ""}>${label}</option>`;
   const body = appwrite
     ? `${field("When appwrite.config.json differs from Appwrite", `<select data-alert-config${on ? "" : " disabled"}>${option("notify", "Notify me")}${option("push", "Align automatically: push local to Appwrite")}${option("pull", "Align automatically: pull Appwrite to local")}</select>`)}${minutes}<p class="hint">Pushing never deletes resources that exist only in Appwrite and skips Git-linked sites and functions: you are notified about those instead.</p>`
     : `<p class="hint">Notify me when the Git repository has new commits.</p>${minutes}`;
   return `<section class="card"><div class="card-head"><h2>Notifications</h2><label class="toggle" title="Switch ${service} notifications on or off"><input type="checkbox" ${toggle}${on ? " checked" : ""} aria-label="${service} notifications"><span class="track"></span></label></div>${body}<p class="hint">Leave the minutes empty to use the interval of the extension settings (shown in grey; at least 5).</p></section>`;
 }
 
-function removePanel(settings: Awaited<ReturnType<typeof readProjectSettings>>, projectPath: string): string {
+function removePanel(
+  settings: Awaited<ReturnType<typeof readProjectSettings>>,
+  projectPath: string,
+): string {
   const github = githubWebUrl(settings.gitRemote) !== "";
-  const option = (name: string, label: string, detail: string, disabled = false): string => `<li><label><input type="checkbox" data-remove-option="${name}"${disabled ? " disabled" : ""}> <span><strong>${label}</strong><span class="state">${escapeText(detail)}</span></span></label></li>`;
+  const option = (
+    name: string,
+    label: string,
+    detail: string,
+    disabled = false,
+  ): string =>
+    `<li><label><input type="checkbox" data-remove-option="${name}"${disabled ? " disabled" : ""}> <span><strong>${label}</strong><span class="state">${escapeText(detail)}</span></span></label></li>`;
   return `<section class="card danger" data-remove hidden><div class="card-head"><h2>Remove project</h2></div><ul class="remove-list">${[
-    option("list", "Remove as project in the list", "The project stays on disk and in Appwrite and GitHub."),
-    option("folder", "Remove local project folder", `Deletes ${projectPath} and all its files.`),
-    option("appwrite", "Remove Appwrite project", settings.projectId ? `Deletes project ${settings.projectId} and all its data in Appwrite.` : "No Appwrite project is linked.", !settings.projectId),
-    option("git", "Remove Git repo", github ? `Deletes ${settings.gitRemote} on GitHub.` : "No GitHub repository is linked.", !github),
-  ].join("")}</ul><div class="actions"><button type="button" class="danger-button" data-action="removeConfirm">Remove selected</button><button type="button" class="secondary" data-action="removeCancel">Cancel</button></div></section>`;
+    option(
+      "list",
+      "Remove as project in the list",
+      "The project stays on disk and in Appwrite and GitHub.",
+    ),
+    option(
+      "folder",
+      "Remove local project folder",
+      `Deletes ${projectPath} and all its files.`,
+    ),
+    option(
+      "appwrite",
+      "Remove Appwrite project",
+      settings.projectId
+        ? `Deletes project ${settings.projectId} and all its data in Appwrite.`
+        : "No Appwrite project is linked.",
+      !settings.projectId,
+    ),
+    option(
+      "git",
+      "Remove Git repo",
+      github
+        ? `Deletes ${settings.gitRemote} on GitHub.`
+        : "No GitHub repository is linked.",
+      !github,
+    ),
+  ].join(
+    "",
+  )}</ul><div class="actions"><button type="button" class="danger-button" data-action="removeConfirm">Remove selected</button><button type="button" class="secondary" data-action="removeCancel">Cancel</button></div></section>`;
 }
 
-function resourcePage(settings: ProjectSettings, group: "sites" | "functions", id: string, env: string, noindex = false): string {
+function resourcePage(
+  settings: ProjectSettings,
+  group: "sites" | "functions",
+  id: string,
+  env: string,
+  noindex = false,
+): string {
   const resources = group === "sites" ? settings.sites : settings.functions;
   const resource = resources.find((item) => item.id === id);
   if (!resource) {
@@ -489,22 +668,41 @@ function resourcePage(settings: ProjectSettings, group: "sites" | "functions", i
   }
   const kind = group === "sites" ? "Site" : "Function";
   const consoleUrl = appwriteConsoleUrl(settings.endpoint, settings.projectId);
-  const fields = group === "sites"
-    ? `${field("Output directory", input("outputDirectory", resource.outputDirectory))}${field("Fallback file", input("fallbackFile", resource.fallbackFile))}${grid(field("Install command", input("installCommand", resource.installCommand)), field("Build command", input("buildCommand", resource.buildCommand)))}`
-    : field("Command", input("command", resource.command));
+  const fields =
+    group === "sites"
+      ? `${field("Output directory", input("outputDirectory", resource.outputDirectory))}${field("Fallback file", input("fallbackFile", resource.fallbackFile))}${grid(field("Install command", input("installCommand", resource.installCommand)), field("Build command", input("buildCommand", resource.buildCommand)))}`
+      : field("Command", input("command", resource.command));
   const gitFields = resource.providerRepositoryId
     ? `<hr class="divider"><h2>Git</h2>${field("Root directory", input("rootDirectory", resource.providerRootDirectory, "./"))}${group === "functions" ? field("Entrypoint", input("entrypoint", resource.entrypoint, "src/main.js")) : ""}${gitFacts(resource)}<p class="hint">This resource deploys through Git, so Git changes take effect with the next Git deployment.</p>`
     : "";
   const header = `<header class="page-head"><div><p class="eyebrow">${kind}</p>${editableTitle(resource.name, iconButton("back", "Back", ICONS.back, "", false))}<p class="lede"><code>${escapeText(resource.id)}</code></p></div><div class="head-actions">${iconButton("openWindow", "Open in new window", ICONS.window)}${consoleUrl ? iconButton("openConsole", "Open in the Appwrite console", ICONS.console, ` data-group="${group}" data-id="${escapeAttr(resource.id)}"`) : ""}${iconButton("delete", "Delete…", ICONS.trash, ` data-group="${group}" data-id="${escapeAttr(resource.id)}"`)}</div></header>`;
   const target = ` data-group="${group}" data-id="${escapeAttr(resource.id)}"`;
-  const pull = iconButton("resourcePull", resource.providerRepositoryId ? `Pull the settings of this ${kind.toLowerCase()} from Appwrite` : `Pull this ${kind.toLowerCase()} from Appwrite`, ICONS.pull, target);
-  const push = resource.providerRepositoryId ? "" : iconButton("resourcePush", `Push this ${kind.toLowerCase()} to Appwrite`, ICONS.push, target);
+  const pull = iconButton(
+    "resourcePull",
+    resource.providerRepositoryId
+      ? `Pull the settings of this ${kind.toLowerCase()} from Appwrite`
+      : `Pull this ${kind.toLowerCase()} from Appwrite`,
+    ICONS.pull,
+    target,
+  );
+  const push = resource.providerRepositoryId
+    ? ""
+    : iconButton(
+        "resourcePush",
+        `Push this ${kind.toLowerCase()} to Appwrite`,
+        ICONS.push,
+        target,
+      );
   const sync = `<div class="card-tools">${pull}${push}</div>`;
   const build = `<form class="card" data-type="saveResource"><div class="card-head"><h2>Build settings</h2>${sync}</div>${fields}${gitFields}<div class="actions"><button type="button" data-action="send">Save</button></div></form>`;
-  const details = group === "sites"
-    ? `<section class="card"><div class="card-head"><h2>Details</h2></div><div data-domains><p class="empty">Loading…</p></div><div class="add-domain"><input type="text" data-new-domain placeholder="www.example.com" aria-label="Custom domain" autocomplete="off"><button type="button" class="secondary" data-action="addDomain">Add custom domain</button></div><hr class="divider"><label class="check"><input type="checkbox" data-noindex${noindex ? " checked" : ""}> Add noindex</label><p class="hint">Adds a robots.txt (in the public or static folder) that tells search engine crawlers not to index this site. It also adds a noindex meta tag to the static index.html of the site. The files change locally, so the site must be deployed before it takes effect.</p></section>`
-    : "";
-  return `<main>${header}${details}${tabList("rtab", [["build", "Build settings"], ["env", "Environment variables"]])}<div role="tabpanel" data-rtab-panel="build">${build}</div><div role="tabpanel" data-rtab-panel="env">${env}</div></main>`;
+  const details =
+    group === "sites"
+      ? `<section class="card"><div class="card-head"><h2>Details</h2></div><div data-domains><p class="empty">Loading…</p></div><div class="add-domain"><input type="text" data-new-domain placeholder="www.example.com" aria-label="Custom domain" autocomplete="off"><button type="button" class="secondary" data-action="addDomain">Add custom domain</button></div><hr class="divider"><label class="check"><input type="checkbox" data-noindex${noindex ? " checked" : ""}> Add noindex</label><p class="hint">Adds a robots.txt (in the public or static folder) that tells search engine crawlers not to index this site. It also adds a noindex meta tag to the static index.html of the site. The files change locally, so the site must be deployed before it takes effect.</p></section>`
+      : "";
+  return `<main>${header}${details}${tabList("rtab", [
+    ["build", "Build settings"],
+    ["env", "Environment variables"],
+  ])}<div role="tabpanel" data-rtab-panel="build">${build}</div><div role="tabpanel" data-rtab-panel="env">${env}</div></main>`;
 }
 
 function gitFacts(resource: ResourceSummary): string {
@@ -514,22 +712,43 @@ function gitFacts(resource: ResourceSummary): string {
     ["Branch", resource.providerBranch],
     ["Remote", resource.gitRemote],
   ].filter((entry) => entry[1]);
-  return rows.length === 0 ? "" : `<dl class="facts">${rows.map(([label, value]) => `<div><dt>${label}</dt><dd><code>${escapeText(value ?? "")}</code></dd></div>`).join("")}</dl>`;
+  return rows.length === 0
+    ? ""
+    : `<dl class="facts">${rows.map(([label, value]) => `<div><dt>${label}</dt><dd><code>${escapeText(value ?? "")}</code></dd></div>`).join("")}</dl>`;
 }
 
-function envCard(settings: ProjectSettings, scope: "project" | "sites" | "functions", folder: string, files: EnvFileInfo[]): string {
-  const target = scope === "project" ? "global variables of the Appwrite project" : scope === "sites" ? "variables of this site" : "variables of this function";
+function envCard(
+  settings: ProjectSettings,
+  scope: "project" | "sites" | "functions",
+  folder: string,
+  files: EnvFileInfo[],
+): string {
+  const target =
+    scope === "project"
+      ? "global variables of the Appwrite project"
+      : scope === "sites"
+        ? "variables of this site"
+        : "variables of this function";
   const head = `<div class="card-head"><h2>Environment variables</h2><span class="badge">${files.length > 0 ? files.map((file) => file.name).join(" + ") : "No .env file"}</span></div>`;
   if (!folder) {
     return `<section class="card">${head}<p class="empty">This resource has no folder in appwrite.config.json, so there are no env files to show.</p></section>`;
   }
   const initial = files[0]?.name ?? ".env";
-  const options = ENV_FILES.map((name) => `<option value="${name}"${name === initial ? " selected" : ""}>${name}</option>`).join("");
+  const options = ENV_FILES.map(
+    (name) =>
+      `<option value="${name}"${name === initial ? " selected" : ""}>${name}</option>`,
+  ).join("");
   const localList = (name: string): string => {
     const names = files.find((file) => file.name === name)?.names ?? [];
-    const items = names.length > 0
-      ? names.map((key) => `<li data-key="${escapeAttr(key)}"><label><input type="checkbox" value="${escapeAttr(key)}"><code>${escapeText(key)}</code></label><span class="state"></span></li>`).join("")
-      : `<li class="empty">No ${name} file or no variables in it.</li>`;
+    const items =
+      names.length > 0
+        ? names
+            .map(
+              (key) =>
+                `<li data-key="${escapeAttr(key)}"><label><input type="checkbox" value="${escapeAttr(key)}"><code>${escapeText(key)}</code></label><span class="state"></span></li>`,
+            )
+            .join("")
+        : `<li class="empty">No ${name} file or no variables in it.</li>`;
     return `<ul class="env-list env-local" data-file="${name}">${items}</ul>`;
   };
   const locals = ENV_FILES.map(localList).join("");
@@ -539,7 +758,11 @@ function envCard(settings: ProjectSettings, scope: "project" | "sites" | "functi
   return `<section class="card" data-env>${head}<p class="meta">Folder: <code>${escapeText(folder)}</code></p><div class="env-bar">${field("File", `<select data-env-file>${options}</select>`)}<button type="button" class="secondary" data-action="envRefresh">Refresh</button></div><div class="env-cols"><div class="env-col"><h3>Local</h3>${locals}</div><div class="env-mid">${iconButton("envPush", "Push the selected local keys to Appwrite", ICONS.right)}${iconButton("envPull", "Pull the selected Appwrite keys into the local file", ICONS.left)}</div><div class="env-col"><h3>Appwrite</h3><ul class="env-list" id="env-remote"><li class="empty">Loading from Appwrite…</li></ul></div></div><p class="hint">Tick keys and use the arrows. Push creates new and changes existing ${target}. Pull writes the ticked keys into the chosen file; other lines in it are kept. Secret variables cannot be read back, so they cannot be pulled.</p></section>`;
 }
 
-function resourceColumn(title: string, kind: "site" | "function", resources: ResourceSummary[]): string {
+function resourceColumn(
+  title: string,
+  kind: "site" | "function",
+  resources: ResourceSummary[],
+): string {
   const group = kind === "site" ? "sites" : "functions";
   return `<section class="card" data-resource-list="${group}"><div class="card-head"><h2>${title}</h2><button class="secondary" type="button" data-action="add" data-kind="${kind}">Add</button></div><div data-list-body>${renderResourceList(kind, resources, undefined)}</div></section>`;
 }
@@ -548,20 +771,33 @@ function resourceColumn(title: string, kind: "site" | "function", resources: Res
  * The list of sites or functions. Once the resources in Appwrite are known, one that exists only there is shown dimmed with a
  * pull button, and one that exists only locally gets a push button.
  */
-export function renderResourceList(kind: "site" | "function", local: readonly ResourceSummary[], remote: ReadonlyArray<{ id: string; name: string }> | undefined): string {
+export function renderResourceList(
+  kind: "site" | "function",
+  local: readonly ResourceSummary[],
+  remote: ReadonlyArray<{ id: string; name: string }> | undefined,
+): string {
   const group = kind === "site" ? "sites" : "functions";
-  const target = (id: string): string => ` data-group="${group}" data-id="${escapeAttr(id)}"`;
+  const target = (id: string): string =>
+    ` data-group="${group}" data-id="${escapeAttr(id)}"`;
   const remoteIds = new Set((remote ?? []).map((item) => item.id));
   const localIds = new Set(local.map((item) => item.id));
   const rows = local.map((resource) => {
     const missing = remote !== undefined && !remoteIds.has(resource.id);
-    const note = !missing ? "" : `<span class="state">does not exist in Appwrite</span>${resource.providerRepositoryId ? "" : iconButton("listPush", `Push this ${kind} to Appwrite`, ICONS.push, target(resource.id))}`;
+    const note = !missing
+      ? ""
+      : `<span class="state">does not exist in Appwrite</span>${resource.providerRepositoryId ? "" : iconButton("listPush", `Push this ${kind} to Appwrite`, ICONS.push, target(resource.id))}`;
     return `<li><button class="link" type="button" data-action="open"${target(resource.id)}>${escapeText(resource.name)}</button><span class="meta"><code>${escapeText(resource.id)}</code></span>${note}</li>`;
   });
-  for (const item of (remote ?? []).filter((entry) => !localIds.has(entry.id))) {
-    rows.push(`<li class="remote-only"><span class="dim-title">${escapeText(item.name)}</span><span class="meta"><code>${escapeText(item.id)}</code></span><span class="state">does not exist locally</span>${iconButton("listPull", `Pull this ${kind} from Appwrite`, ICONS.pull, target(item.id))}</li>`);
+  for (const item of (remote ?? []).filter(
+    (entry) => !localIds.has(entry.id),
+  )) {
+    rows.push(
+      `<li class="remote-only"><span class="dim-title">${escapeText(item.name)}</span><span class="meta"><code>${escapeText(item.id)}</code></span><span class="state">does not exist locally</span>${iconButton("listPull", `Pull this ${kind} from Appwrite`, ICONS.pull, target(item.id))}</li>`,
+    );
   }
-  return rows.length === 0 ? `<p class="empty">None</p>` : `<ul class="resource-list">${rows.join("")}</ul>`;
+  return rows.length === 0
+    ? `<p class="empty">None</p>`
+    : `<ul class="resource-list">${rows.join("")}</ul>`;
 }
 
 function field(label: string, control: string): string {
@@ -578,7 +814,10 @@ function input(name: string, value: string, placeholder = ""): string {
 }
 
 function escapeText(value: string): string {
-  return value.replace(/[&<>]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[char] ?? char);
+  return value.replace(
+    /[&<>]/g,
+    (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[char] ?? char,
+  );
 }
 
 function escapeAttr(value: string): string {

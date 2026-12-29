@@ -1,4 +1,4 @@
-import { rm } from "node:fs/promises";
+import { mkdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import type { CreateProjectRequest, ProgressStepId, ProgressUpdate, ResourceSelection } from "../protocol.js";
 import { createAppwriteProject, finalizeLocalAppwriteConfig, loadAppwriteSnapshot } from "./appwriteService.js";
@@ -6,13 +6,12 @@ import { writeEnvFiles } from "./envFiles.js";
 import { formatCommandError, ProjectCreateError } from "./errors.js";
 import { cloneRepository, configureGitRepository } from "./gitService.js";
 import { runCommand } from "./cliEnv.js";
-import { readFile } from "node:fs/promises";
 import { applyProjectResources } from "./templatePull.js";
 import { pathExists } from "./fsUtil.js";
 import { createFirstUser } from "./firstUser.js";
 import { detectRepositoryProject, pullExistingProject } from "./sourceFlows.js";
-import { clearFolder, prepareEmptyFolder } from "./folders.js";
-import { assertEndpoint, classifyProjectName, resolveProjectDirectory } from "./validation.js";
+import { clearFolder, folderState, prepareEmptyFolder } from "./folders.js";
+import { assertEndpoint, classifyProjectName, resolveAppwriteLocalDirectory, resolveGitDirectory, resolveProjectDirectory } from "./validation.js";
 
 export type ProgressReporter = (update: ProgressUpdate) => void;
 
@@ -29,11 +28,29 @@ export interface CreatedProjectResult {
   organizationId: string;
 }
 
+function appwriteLocalFolder(appwrite: CreateProjectRequest["appwrite"]): string {
+  if (appwrite.mode === "skip") {
+    return ".";
+  }
+  return appwrite.localFolder?.trim() || ".";
+}
+
+function gitRepositoryPath(projectPath: string, git: CreateProjectRequest["git"]): string {
+  if (git.mode === "none") {
+    return projectPath;
+  }
+  return resolveGitDirectory(projectPath, git.repositoryFolder?.trim() || ".");
+}
+
 export async function createProject(options: CreateProjectOptions): Promise<CreatedProjectResult> {
   const { request, signal, onProgress } = options;
   const projectPath = request.intent === "add"
     ? request.rootFolder
     : resolveProjectDirectory(request.rootFolder, request.projectName);
+  const appwritePath = request.appwrite.mode === "skip"
+    ? projectPath
+    : resolveAppwriteLocalDirectory(projectPath, appwriteLocalFolder(request.appwrite));
+  const listedPath = request.appwrite.mode === "skip" ? projectPath : appwritePath;
   let directoryCreated = false;
   let directoryReused = false;
   let appwriteCreated = false;
@@ -52,14 +69,38 @@ export async function createProject(options: CreateProjectOptions): Promise<Crea
       directoryCreated = !prepared.reused;
       directoryReused = prepared.reused;
     }
-    onProgress({ step: "prepare", status: "done", message: projectPath });
+    if (request.appwrite.mode !== "skip" && appwritePath !== projectPath) {
+      if (request.intent === "add") {
+        const state = await folderState(appwritePath);
+        if (state === "file") {
+          throw new Error(`${appwritePath} is a file, not a folder.`);
+        }
+        if (state === "filled") {
+          throw new Error(`The folder ${appwritePath} is not empty.`);
+        }
+        if (state === "missing") {
+          await mkdir(appwritePath, { recursive: true });
+          directoryCreated = true;
+        } else {
+          directoryReused = true;
+        }
+      } else {
+        const sub = await prepareEmptyFolder(appwritePath);
+        if (!directoryCreated && !directoryReused && !sub.reused) {
+          directoryCreated = true;
+        } else if (sub.reused) {
+          directoryReused = true;
+        }
+      }
+    }
+    onProgress({ step: "prepare", status: "done", message: appwritePath !== projectPath ? `${projectPath} → ${appwritePath}` : projectPath });
 
     let repositoryCloned = false;
     if (request.intent === "create" && request.git.mode === "clone") {
       failedStep = "git";
       throwIfAborted(signal);
       onProgress({ step: "git", status: "active", message: "Cloning the Git repository…" });
-      const cloneMessage = await cloneRepository(projectPath, request.git.remoteUrl, signal);
+      const cloneMessage = await cloneRepository(gitRepositoryPath(projectPath, request.git), request.git.remoteUrl, signal);
       repositoryCloned = true;
       onProgress({ step: "git", status: "done", message: cloneMessage });
     }
@@ -74,7 +115,7 @@ export async function createProject(options: CreateProjectOptions): Promise<Crea
         appwriteCreated = true;
       });
       await pullExistingProject({
-        projectPath,
+        projectPath: appwritePath,
         projectName: request.projectName,
         linked,
         signal,
@@ -101,7 +142,7 @@ export async function createProject(options: CreateProjectOptions): Promise<Crea
     throwIfAborted(signal);
     onProgress({ step: "template", status: "active", message: "Pulling the site and function templates…" });
     const pulled = await applyProjectResources({
-      projectPath,
+      projectPath: appwritePath,
       projectName: request.projectName,
       projectId: linked.projectId,
       endpoint: linked.endpoint,
@@ -114,9 +155,9 @@ export async function createProject(options: CreateProjectOptions): Promise<Crea
     failedStep = "env";
     throwIfAborted(signal);
     onProgress({ step: "env", status: "active", message: "Writing .env and appwrite.config.json…" });
-    const envPath = path.join(projectPath, ".env");
+    const envPath = path.join(appwritePath, ".env");
     if (request.intent === "create" || !(await pathExists(envPath))) {
-      await writeEnvFiles(projectPath, {
+      await writeEnvFiles(appwritePath, {
         projectName: request.projectName,
         projectId: linked.projectId,
         endpoint: linked.endpoint,
@@ -124,7 +165,7 @@ export async function createProject(options: CreateProjectOptions): Promise<Crea
     }
     const initWarning = request.intent === "add"
       ? ""
-      : await finalizeLocalAppwriteConfig(projectPath, {
+      : await finalizeLocalAppwriteConfig(appwritePath, {
         projectId: linked.projectId,
         projectName: request.projectName,
         endpoint: linked.endpoint,
@@ -142,7 +183,7 @@ export async function createProject(options: CreateProjectOptions): Promise<Crea
     throwIfAborted(signal);
     if (request.firstUser.enabled) {
       onProgress({ step: "user", status: "active", message: "Adding the first user…" });
-      onProgress({ step: "user", status: "done", message: await createFirstUser(projectPath, request.firstUser, signal) });
+      onProgress({ step: "user", status: "done", message: await createFirstUser(appwritePath, request.firstUser, signal) });
     } else {
       onProgress({ step: "user", status: "done", message: "No user added." });
     }
@@ -156,7 +197,7 @@ export async function createProject(options: CreateProjectOptions): Promise<Crea
       }
     } else {
       onProgress({ step: "git", status: "active", message: "Creating the Git repository…" });
-      const gitMessage = await configureGitRepository(projectPath, request.projectName, request.git, signal);
+      const gitMessage = await configureGitRepository(gitRepositoryPath(projectPath, request.git), request.projectName, request.git, signal);
       onProgress({ step: "git", status: "done", message: gitMessage });
     }
 
@@ -164,14 +205,14 @@ export async function createProject(options: CreateProjectOptions): Promise<Crea
     throwIfAborted(signal);
     if (request.push) {
       onProgress({ step: "push", status: "active", message: "Pushing sites and functions…" });
-      const pushed = await pushCreatedResources(projectPath, request, signal);
-      const domains = await attachCustomDomains(projectPath, request, pushed, signal);
+      const pushed = await pushCreatedResources(appwritePath, request, signal);
+      const domains = await attachCustomDomains(appwritePath, request, pushed, signal);
       onProgress({ step: "push", status: "done", message: `Push started. Resources linked through providerRepositoryId were skipped.${domains}` });
     } else {
       onProgress({ step: "push", status: "done", message: "Not pushed." });
     }
     return {
-      projectPath,
+      projectPath: listedPath,
       projectId: linked.projectId,
       endpoint: linked.endpoint,
       organizationId: linked.organizationId,
@@ -186,9 +227,13 @@ export async function createProject(options: CreateProjectOptions): Promise<Crea
     if (directoryCreated || directoryReused) {
       try {
         if (directoryCreated) {
-          await rm(projectPath, { recursive: true, force: true });
+          if (request.intent === "add" && appwritePath !== projectPath) {
+            await rm(appwritePath, { recursive: true, force: true });
+          } else {
+            await rm(projectPath, { recursive: true, force: true });
+          }
         } else {
-          await clearFolder(projectPath);
+          await clearFolder(appwritePath !== projectPath ? appwritePath : projectPath);
         }
         rolledBack = true;
       } catch {

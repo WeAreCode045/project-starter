@@ -1,5 +1,13 @@
-import type { HostToWebview, ProgressStepId, SavedConnection } from "../../protocol.js";
+import type {
+  HostToWebview,
+  ProgressStepId,
+  SavedConnection,
+} from "../../protocol.js";
 import { slugifyName } from "../../services/templateModel.js";
+import {
+  classifyProjectName,
+  resolveProjectDirectory,
+} from "../../shared/projectPaths.js";
 import { renderAccounts } from "./renderAccounts.js";
 import { renderForm, selectedProject } from "./renderForm.js";
 import { stepReason, wizardScreens } from "./wizardSteps.js";
@@ -32,7 +40,11 @@ if (!app) {
   throw new Error("Wizard root is missing.");
 }
 
-document.getElementById("back-dashboard")?.addEventListener("click", () => vscode.postMessage({ type: "backToDashboard" }));
+document
+  .getElementById("back-dashboard")
+  ?.addEventListener("click", () =>
+    vscode.postMessage({ type: "backToDashboard" }),
+  );
 
 const accountsMode = document.body.dataset.mode === "accounts";
 const session = createSession(readSavedForm());
@@ -48,11 +60,18 @@ root.addEventListener("submit", (event) => {
 });
 
 root.addEventListener("click", (event) => {
-  const action = event.target instanceof Element ? event.target.closest("[data-action]") : null;
+  const action =
+    event.target instanceof Element
+      ? event.target.closest("[data-action]")
+      : null;
   if (!(action instanceof HTMLElement)) {
     return;
   }
-  handleAction(action.dataset.action ?? "", action.dataset.fix ?? "", action.dataset);
+  handleAction(
+    action.dataset.action ?? "",
+    action.dataset.fix ?? "",
+    action.dataset,
+  );
 });
 
 root.addEventListener("input", (event) => {
@@ -70,32 +89,57 @@ vscode.postMessage({ type: "ready" });
 
 function paint(): void {
   if (accountsMode) {
-    const focus = document.activeElement instanceof HTMLElement ? document.activeElement.id : "";
+    const focus =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement.id
+        : "";
     root.replaceChildren(renderAccounts(session));
-    restoreFocus(focus, document.activeElement instanceof HTMLInputElement ? document.activeElement.selectionStart : null);
+    restoreFocus(
+      focus,
+      document.activeElement instanceof HTMLInputElement
+        ? document.activeElement.selectionStart
+        : null,
+    );
     return;
   }
   const screens = wizardScreens(session);
   if (session.screenIndex >= screens.length) {
     session.screenIndex = Math.max(0, screens.length - 1);
   }
-  session.blockReason = stepReason(session, screens[session.screenIndex] ?? "project");
+  session.blockReason = stepReason(
+    session,
+    screens[session.screenIndex] ?? "project",
+  );
   const active = document.activeElement;
   const focusId = active instanceof HTMLElement ? active.id : "";
-  const selection = active instanceof HTMLInputElement ? active.selectionStart : null;
-  root.replaceChildren(session.phase === "form" ? renderForm(session) : renderProgress(session));
+  const selection =
+    active instanceof HTMLInputElement ? active.selectionStart : null;
+  root.replaceChildren(
+    session.phase === "form" ? renderForm(session) : renderProgress(session),
+  );
   vscode.setState({ form: session.form });
   restoreFocus(focusId, selection);
 }
 
 function handleAction(action: string, fix = "", data: DOMStringMap = {}): void {
-  if (action === "login" || action === "loginCancel" || action === "loginOpen") {
+  if (
+    action === "login" ||
+    action === "loginCancel" ||
+    action === "loginOpen"
+  ) {
     const provider = fix === "github" ? "github" : "appwrite";
     vscode.postMessage({
       type: "login",
       provider,
-      action: action === "login" ? "start" : action === "loginCancel" ? "cancel" : "open",
-      ...(provider === "appwrite" && action === "login" ? { credentials: loginCredentials() } : {}),
+      action:
+        action === "login"
+          ? "start"
+          : action === "loginCancel"
+            ? "cancel"
+            : "open",
+      ...(provider === "appwrite" && action === "login"
+        ? { credentials: loginCredentials() }
+        : {}),
     });
     return;
   }
@@ -104,7 +148,11 @@ function handleAction(action: string, fix = "", data: DOMStringMap = {}): void {
       type: "login",
       provider: fix === "github" ? "github" : "appwrite",
       action: "switch",
-      account: { login: data.login ?? "", endpoint: data.endpoint ?? "", email: data.email ?? "" },
+      account: {
+        login: data.login ?? "",
+        endpoint: data.endpoint ?? "",
+        email: data.email ?? "",
+      },
     });
     return;
   }
@@ -113,16 +161,30 @@ function handleAction(action: string, fix = "", data: DOMStringMap = {}): void {
       type: "login",
       provider: fix === "github" ? "github" : "appwrite",
       action: "logout",
-      account: { login: data.login ?? "", endpoint: data.endpoint ?? "", email: data.email ?? "" },
+      account: {
+        login: data.login ?? "",
+        endpoint: data.endpoint ?? "",
+        email: data.email ?? "",
+      },
     });
     return;
   }
   if (action === "deleteAccount") {
-    vscode.postMessage({ type: "login", provider: "appwrite", action: "delete", account: { endpoint: data.endpoint ?? "", email: data.email ?? "" } });
+    vscode.postMessage({
+      type: "login",
+      provider: "appwrite",
+      action: "delete",
+      account: { endpoint: data.endpoint ?? "", email: data.email ?? "" },
+    });
     return;
   }
   if (action === "forgetConnection") {
-    vscode.postMessage({ type: "login", provider: "appwrite", action: "forget", account: { endpoint: data.endpoint ?? "", email: data.email ?? "" } });
+    vscode.postMessage({
+      type: "login",
+      provider: "appwrite",
+      action: "forget",
+      account: { endpoint: data.endpoint ?? "", email: data.email ?? "" },
+    });
     return;
   }
   if (action === "loginShow" || action === "loginClose") {
@@ -157,6 +219,20 @@ function handleAction(action: string, fix = "", data: DOMStringMap = {}): void {
     vscode.postMessage({ type: "pickFolder" });
     return;
   }
+  if (action === "pickAppwriteLocalFolder") {
+    const basePath = appwriteProjectBase(session);
+    if (basePath) {
+      vscode.postMessage({ type: "pickAppwriteLocalFolder", basePath });
+    }
+    return;
+  }
+  if (action === "pickGitRepositoryFolder") {
+    const basePath = appwriteProjectBase(session);
+    if (basePath) {
+      vscode.postMessage({ type: "pickGitRepositoryFolder", basePath });
+    }
+    return;
+  }
   if (action === "refreshAppwrite") {
     vscode.postMessage({ type: "refreshAppwrite" });
     return;
@@ -179,7 +255,10 @@ function handleAction(action: string, fix = "", data: DOMStringMap = {}): void {
       session.found = null;
       session.selected = [];
       session.importState = { status: "idle", message: "" };
-      vscode.postMessage({ type: "scanFolders", path: session.form.rootFolder.trim() });
+      vscode.postMessage({
+        type: "scanFolders",
+        path: session.form.rootFolder.trim(),
+      });
       session.screenIndex = Math.max(0, wizardScreens(session).indexOf("scan"));
       paint();
     }
@@ -188,7 +267,10 @@ function handleAction(action: string, fix = "", data: DOMStringMap = {}): void {
   if (action === "importProject") {
     if (!session.blockReason) {
       session.importState = { status: "busy", message: "" };
-      const paths = session.importMode === "scan" ? session.selected : [session.form.rootFolder.trim()];
+      const paths =
+        session.importMode === "scan"
+          ? session.selected
+          : [session.form.rootFolder.trim()];
       vscode.postMessage({ type: "importProjects", paths });
       paint();
     }
@@ -210,7 +292,12 @@ function handleAction(action: string, fix = "", data: DOMStringMap = {}): void {
 }
 
 function chooseStart(value: string): void {
-  if (value !== "scratch" && value !== "appwrite" && value !== "git" && value !== "import") {
+  if (
+    value !== "scratch" &&
+    value !== "appwrite" &&
+    value !== "git" &&
+    value !== "import"
+  ) {
     return;
   }
   session.form.intent = value === "import" ? "import" : "create";
@@ -240,7 +327,11 @@ function moveStep(direction: number): void {
   if (direction > 0 && session.blockReason) {
     return;
   }
-  if (direction > 0 && session.form.intent === "import" && wizardScreens(session)[session.screenIndex] === "project") {
+  if (
+    direction > 0 &&
+    session.form.intent === "import" &&
+    wizardScreens(session)[session.screenIndex] === "project"
+  ) {
     session.importMode = "single";
   }
   if (nextIndex < 0 || nextIndex >= screens.length) {
@@ -263,16 +354,27 @@ function startCreate(): void {
 }
 
 function updateFromControl(target: EventTarget | null): void {
-  if (!(target instanceof HTMLInputElement || target instanceof HTMLSelectElement)) {
+  if (
+    !(target instanceof HTMLInputElement || target instanceof HTMLSelectElement)
+  ) {
     return;
   }
-  if (target instanceof HTMLInputElement && target.dataset.field === "foundProject") {
+  if (
+    target instanceof HTMLInputElement &&
+    target.dataset.field === "foundProject"
+  ) {
     session.selected = target.checked
-      ? [...session.selected.filter((item) => item !== target.value), target.value]
+      ? [
+          ...session.selected.filter((item) => item !== target.value),
+          target.value,
+        ]
       : session.selected.filter((item) => item !== target.value);
     return;
   }
-  if (target.dataset.action === "pickRepo" && target instanceof HTMLSelectElement) {
+  if (
+    target.dataset.action === "pickRepo" &&
+    target instanceof HTMLSelectElement
+  ) {
     session.form.remoteUrl = target.value;
     syncResourceDefaults(session);
     scheduleRepoScan();
@@ -286,7 +388,11 @@ function updateFromControl(target: EventTarget | null): void {
     assignLoginField(fieldName, target);
     return;
   }
-  if (target instanceof HTMLInputElement && target.type === "checkbox" && (fieldName === "useAppwrite" || fieldName === "useGit")) {
+  if (
+    target instanceof HTMLInputElement &&
+    target.type === "checkbox" &&
+    (fieldName === "useAppwrite" || fieldName === "useGit")
+  ) {
     assignMode(fieldName, target.checked ? "yes" : "no");
     return;
   }
@@ -298,21 +404,43 @@ function updateFromControl(target: EventTarget | null): void {
 }
 
 function loginCredentials() {
-  const { target, endpoint, email, password, mfa, code, selfSigned, remember } = session.loginForm;
-  return { target: target === "selfhosted" ? "selfhosted" as const : "cloud" as const, endpoint, email, password, mfa, code, selfSigned, remember };
+  const { target, endpoint, email, password, mfa, code, selfSigned, remember } =
+    session.loginForm;
+  return {
+    target:
+      target === "selfhosted" ? ("selfhosted" as const) : ("cloud" as const),
+    endpoint,
+    email,
+    password,
+    mfa,
+    code,
+    selfSigned,
+    remember,
+  };
 }
 
 function applyConnections(connections: SavedConnection[] | undefined): void {
   session.connections = connections ?? [];
-  if (session.loginForm.savedId && !session.connections.some((item) => item.id === session.loginForm.savedId)) {
+  if (
+    session.loginForm.savedId &&
+    !session.connections.some((item) => item.id === session.loginForm.savedId)
+  ) {
     session.loginForm.savedId = "";
   }
 }
 
-function assignLoginField(fieldName: string, target: HTMLInputElement | HTMLSelectElement): void {
+function assignLoginField(
+  fieldName: string,
+  target: HTMLInputElement | HTMLSelectElement,
+): void {
   const form = session.loginForm;
   if (fieldName === "loginTarget") {
-    form.target = target.value === "selfhosted" ? "selfhosted" : target.value === "cloud" ? "cloud" : "";
+    form.target =
+      target.value === "selfhosted"
+        ? "selfhosted"
+        : target.value === "cloud"
+          ? "cloud"
+          : "";
   } else if (fieldName === "loginSaved") {
     const saved = session.connections.find((item) => item.id === target.value);
     form.savedId = saved?.id ?? "";
@@ -322,9 +450,15 @@ function assignLoginField(fieldName: string, target: HTMLInputElement | HTMLSele
     form.selfSigned = saved?.selfSigned === true;
     form.password = "";
     form.code = "";
-  } else if (fieldName === "loginSelfSigned" && target instanceof HTMLInputElement) {
+  } else if (
+    fieldName === "loginSelfSigned" &&
+    target instanceof HTMLInputElement
+  ) {
     form.selfSigned = target.checked;
-  } else if (fieldName === "loginRemember" && target instanceof HTMLInputElement) {
+  } else if (
+    fieldName === "loginRemember" &&
+    target instanceof HTMLInputElement
+  ) {
     form.remember = target.checked;
   } else if (fieldName === "loginEndpoint") {
     form.endpoint = target.value.trim();
@@ -367,13 +501,22 @@ function assignMode(fieldName: string, value: string): void {
   if (fieldName === "functionEnabled") {
     session.form.functionEnabled = value === "yes";
   }
-  if (fieldName === "siteMethod" && (value === "template" || value === "empty" || value === "git")) {
+  if (
+    fieldName === "siteMethod" &&
+    (value === "template" || value === "empty" || value === "git")
+  ) {
     session.form.siteMethod = value;
   }
-  if (fieldName === "functionMethod" && (value === "template" || value === "empty" || value === "git")) {
+  if (
+    fieldName === "functionMethod" &&
+    (value === "template" || value === "empty" || value === "git")
+  ) {
     session.form.functionMethod = value;
   }
-  if (fieldName === "appwriteMode" && (value === "new" || value === "existing")) {
+  if (
+    fieldName === "appwriteMode" &&
+    (value === "new" || value === "existing")
+  ) {
     session.form.appwriteMode = value;
   }
   if (fieldName === "gitMode" && (value === "new" || value === "clone")) {
@@ -400,6 +543,12 @@ function assignText(fieldName: string, value: string): void {
   if (applyResourceField(session, fieldName, value)) {
     return;
   }
+  if (fieldName === "appwriteLocalFolder") {
+    session.form.appwriteLocalFolder = value;
+  }
+  if (fieldName === "gitRepositoryFolder") {
+    session.form.gitRepositoryFolder = value;
+  }
   if (fieldName === "organizationId") {
     session.form.organizationId = value;
     return;
@@ -419,7 +568,10 @@ function assignText(fieldName: string, value: string): void {
     syncResourceDefaults(session);
     return;
   }
-  if (fieldName === "visibility" && (value === "public" || value === "private")) {
+  if (
+    fieldName === "visibility" &&
+    (value === "public" || value === "private")
+  ) {
     session.form.visibility = value;
     return;
   }
@@ -475,6 +627,18 @@ function applyHostMessage(message: HostToWebview | undefined): void {
     scheduleValidation();
     return;
   }
+  if (message.type === "appwriteLocalFolderPicked") {
+    session.form.appwriteLocalFolder = message.path;
+    scheduleValidation();
+    paint();
+    return;
+  }
+  if (message.type === "gitRepositoryFolderPicked") {
+    session.form.gitRepositoryFolder = message.path;
+    scheduleValidation();
+    paint();
+    return;
+  }
   if (message.type === "scan") {
     session.scan = message.payload;
     if (session.importState.status !== "busy") {
@@ -488,7 +652,9 @@ function applyHostMessage(message: HostToWebview | undefined): void {
   }
   if (message.type === "foundProjects") {
     session.found = { root: message.root, projects: message.projects };
-    session.selected = message.projects.filter((project) => !project.appwrite.error).map((project) => project.path);
+    session.selected = message.projects
+      .filter((project) => !project.appwrite.error)
+      .map((project) => project.path);
     return;
   }
   if (message.type === "imported") {
@@ -522,7 +688,10 @@ function applyHostMessage(message: HostToWebview | undefined): void {
   }
   if (message.type === "progress") {
     const step: ProgressStepId = message.payload.step;
-    session.steps[step] = { status: message.payload.status, message: message.payload.message };
+    session.steps[step] = {
+      status: message.payload.status,
+      message: message.payload.message,
+    };
     session.phase = "running";
     return;
   }
@@ -540,7 +709,10 @@ function applyHostMessage(message: HostToWebview | undefined): void {
     session.phase = "failed";
     session.error = message.message;
     if (message.step) {
-      session.steps[message.step] = { status: "error", message: message.message };
+      session.steps[message.step] = {
+        status: "error",
+        message: message.message,
+      };
     }
   }
 }
@@ -551,8 +723,11 @@ function ensureDefaults(): void {
     session.form.organizationId = session.appwrite.organizations[0].id;
   }
   if (!session.form.gitOwner) {
-    const user = session.github.accounts.find((account) => account.kind === "user");
-    session.form.gitOwner = user?.login ?? session.github.accounts[0]?.login ?? "";
+    const user = session.github.accounts.find(
+      (account) => account.kind === "user",
+    );
+    session.form.gitOwner =
+      user?.login ?? session.github.accounts[0]?.login ?? "";
   }
   if (!session.form.repoName) {
     session.form.repoName = session.form.projectName;
@@ -562,11 +737,18 @@ function ensureDefaults(): void {
 let repoScanTimer = 0;
 function scheduleRepoScan(): void {
   window.clearTimeout(repoScanTimer);
-  if (session.form.intent !== "create" || session.form.source !== "git" || !session.form.remoteUrl.trim()) {
+  if (
+    session.form.intent !== "create" ||
+    session.form.source !== "git" ||
+    !session.form.remoteUrl.trim()
+  ) {
     return;
   }
   repoScanTimer = window.setTimeout(() => {
-    vscode.postMessage({ type: "scanRepository", remoteUrl: session.form.remoteUrl.trim() });
+    vscode.postMessage({
+      type: "scanRepository",
+      remoteUrl: session.form.remoteUrl.trim(),
+    });
   }, 400);
 }
 
@@ -580,10 +762,24 @@ function scheduleValidation(): void {
       projectName: session.form.projectName,
       intent: session.form.intent,
     });
-    if (session.form.intent === "import" && session.importMode === "scan" && wizardScreens(session)[session.screenIndex] === "scan" && session.form.rootFolder.trim()) {
-      vscode.postMessage({ type: "scanFolders", path: session.form.rootFolder.trim() });
-    } else if (session.form.intent === "import" && session.form.rootFolder.trim()) {
-      vscode.postMessage({ type: "scanFolder", path: session.form.rootFolder.trim() });
+    if (
+      session.form.intent === "import" &&
+      session.importMode === "scan" &&
+      wizardScreens(session)[session.screenIndex] === "scan" &&
+      session.form.rootFolder.trim()
+    ) {
+      vscode.postMessage({
+        type: "scanFolders",
+        path: session.form.rootFolder.trim(),
+      });
+    } else if (
+      session.form.intent === "import" &&
+      session.form.rootFolder.trim()
+    ) {
+      vscode.postMessage({
+        type: "scanFolder",
+        path: session.form.rootFolder.trim(),
+      });
     }
   }, 200);
 }
@@ -591,12 +787,16 @@ function scheduleValidation(): void {
 function createPayload(state: WizardSession) {
   const project = selectedProject(state);
   const source = state.form.intent === "create" ? state.form.source : "scratch";
-  const useAppwrite = state.form.intent === "add" || source === "appwrite" || (source === "scratch" && state.form.useAppwrite);
+  const useAppwrite =
+    state.form.intent === "add" ||
+    source === "appwrite" ||
+    (source === "scratch" && state.form.useAppwrite);
   return {
     intent: state.form.intent,
     source,
     useAppwrite,
-    useGit: state.form.intent === "create" && (source === "git" || state.form.useGit),
+    useGit:
+      state.form.intent === "create" && (source === "git" || state.form.useGit),
     rootFolder: state.form.rootFolder.trim(),
     projectName: state.form.projectName.trim(),
     scaffold: {
@@ -604,7 +804,8 @@ function createPayload(state: WizardSession) {
       function: resourcePayload(state, "function"),
     },
     firstUser: {
-      enabled: useAppwrite && state.form.intent === "create" && state.form.userEnabled,
+      enabled:
+        useAppwrite && state.form.intent === "create" && state.form.userEnabled,
       name: state.form.userName.trim(),
       email: state.form.userEmail.trim(),
       generatePassword: state.form.userGeneratePassword,
@@ -618,29 +819,70 @@ function createPayload(state: WizardSession) {
             organizationId: state.form.organizationId,
             name: state.form.appwriteProjectName.trim(),
             id: state.form.appwriteProjectId.trim(),
+            localFolder: state.form.appwriteLocalFolder.trim() || ".",
           }
         : {
             mode: "existing" as const,
             projectId: state.form.existingProjectId,
             endpoint: projectEndpoint(state),
-            organizationId: project?.organizationId || state.presetOrganizationId,
+            organizationId:
+              project?.organizationId || state.presetOrganizationId,
+            localFolder: state.form.appwriteLocalFolder.trim() || ".",
           },
     push: state.form.pushResources,
-    git: state.form.intent !== "create" || !(source === "git" || state.form.useGit)
-      ? { mode: "none" as const }
-      : (source === "git" || (source === "scratch" && state.form.gitMode === "clone"))
-        ? { mode: "clone" as const, remoteUrl: state.form.remoteUrl.trim() }
-        : {
-            mode: "new" as const,
-            owner: state.form.gitOwner,
-            repoName: state.form.repoName,
-            visibility: state.form.visibility,
-          },
+    git: (() => {
+      const repositoryFolder = state.form.gitRepositoryFolder.trim() || ".";
+      if (
+        state.form.intent !== "create" ||
+        !(source === "git" || state.form.useGit)
+      ) {
+        return { mode: "none" as const, repositoryFolder };
+      }
+      if (
+        source === "git" ||
+        (source === "scratch" && state.form.gitMode === "clone")
+      ) {
+        return {
+          mode: "clone" as const,
+          remoteUrl: state.form.remoteUrl.trim(),
+          repositoryFolder,
+        };
+      }
+      return {
+        mode: "new" as const,
+        owner: state.form.gitOwner,
+        repoName: state.form.repoName,
+        visibility: state.form.visibility,
+        repositoryFolder,
+      };
+    })(),
   };
 }
 
 function projectEndpoint(state: WizardSession): string {
-  return selectedProject(state)?.endpoint || state.presetEndpoint || state.appwrite.endpoint;
+  return (
+    selectedProject(state)?.endpoint ||
+    state.presetEndpoint ||
+    state.appwrite.endpoint
+  );
+}
+
+function appwriteProjectBase(state: WizardSession): string {
+  const root = state.form.rootFolder.trim();
+  if (!root) {
+    return "";
+  }
+  if (state.form.intent === "add") {
+    return root;
+  }
+  if (classifyProjectName(state.form.projectName) !== "ok") {
+    return root;
+  }
+  try {
+    return resolveProjectDirectory(root, state.form.projectName);
+  } catch {
+    return root;
+  }
 }
 
 function readSavedForm(): FormState {
@@ -656,18 +898,32 @@ function readSavedForm(): FormState {
   return {
     ...base,
     ...form,
-    intent: form.intent === "add" ? "add" : form.intent === "import" ? "import" : "create",
+    intent:
+      form.intent === "add"
+        ? "add"
+        : form.intent === "import"
+          ? "import"
+          : "create",
     addKind: form.addKind === "function" ? "function" : "site",
     useAppwrite: form.useAppwrite !== false,
     useGit: form.useGit !== false,
-    source: form.source === "appwrite" || form.source === "git" ? form.source : "scratch",
+    source:
+      form.source === "appwrite" || form.source === "git"
+        ? form.source
+        : "scratch",
     pushResources: form.pushResources === true,
     siteEnabled: form.siteEnabled === true,
     functionEnabled: form.functionEnabled === true,
     userEnabled: form.userEnabled === true,
     userGeneratePassword: form.userGeneratePassword !== false,
-    siteMethod: form.siteMethod === "empty" || form.siteMethod === "git" ? form.siteMethod : "template",
-    functionMethod: form.functionMethod === "empty" || form.functionMethod === "git" ? form.functionMethod : "template",
+    siteMethod:
+      form.siteMethod === "empty" || form.siteMethod === "git"
+        ? form.siteMethod
+        : "template",
+    functionMethod:
+      form.functionMethod === "empty" || form.functionMethod === "git"
+        ? form.functionMethod
+        : "template",
     appwriteMode: form.appwriteMode === "existing" ? "existing" : "new",
     gitMode: form.gitMode === "clone" ? "clone" : "new",
     visibility: form.visibility === "public" ? "public" : "private",

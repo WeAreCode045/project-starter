@@ -4,7 +4,7 @@ import { applyAlignState, loadAlignState } from "../details/alignPanel.js";
 import type { AlignAction, AlignDiff } from "../services/alignDiff.js";
 import { checkGitBehind, diffSignature, projectIntervalMs, pullFastForward } from "../services/changeCheck.js";
 import { formatCommandError } from "../services/errors.js";
-import { detectKinds } from "../services/projectScan.js";
+import { detectProjectKinds } from "../services/gitRoot.js";
 import { getAlertPrefs } from "../services/projectFlags.js";
 import { notificationLog } from "./notificationLog.js";
 import type { CreatedProjectStore } from "../sidebar/projectTree.js";
@@ -129,7 +129,7 @@ export class ChangeMonitor implements vscode.Disposable {
           continue;
         }
         this.lastRun.set(runKey, Date.now());
-        const exists = await detectKinds(project.path).catch(() => undefined);
+        const exists = await detectProjectKinds(project.path).catch(() => undefined);
         if (!exists) {
           continue;
         }
