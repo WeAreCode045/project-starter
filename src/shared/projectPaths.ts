@@ -1,7 +1,23 @@
 import { NAME_MESSAGES, type NameValidationCode } from "../protocol.js";
 
 export const MAX_PROJECT_NAME_LENGTH = 36;
-const PROJECT_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+/** Folder slug from a display name: lowercase, hyphens, at most 36 characters. */
+export function slugifyProjectFolderName(projectName: string): string {
+  return projectName
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+/, "")
+    .slice(0, MAX_PROJECT_NAME_LENGTH)
+    .replace(/-+$/, "");
+}
+
+export function pathsEqual(left: string, right: string): boolean {
+  return (
+    left.replace(/\\/g, "/").replace(/\/$/, "") ===
+    right.replace(/\\/g, "/").replace(/\/$/, "")
+  );
+}
 
 function pathMeta(basePath: string): {
   parts: string[];
@@ -42,10 +58,14 @@ export function classifyProjectName(
   if (trimmed.length === 0) {
     return "empty";
   }
-  if (trimmed.length > MAX_PROJECT_NAME_LENGTH) {
-    return "length";
+  if (
+    trimmed.includes("..") ||
+    trimmed.includes("/") ||
+    trimmed.includes("\\")
+  ) {
+    return "format";
   }
-  if (!PROJECT_NAME_PATTERN.test(trimmed)) {
+  if (slugifyProjectFolderName(trimmed).length === 0) {
     return "format";
   }
   return "ok";
@@ -60,11 +80,11 @@ export function resolveProjectDirectory(
     throw new Error(NAME_MESSAGES[nameCode]);
   }
   const meta = pathMeta(rootFolder.trim());
-  const name = projectName.trim();
-  if (name.includes("..") || name.includes("/") || name.includes("\\")) {
-    throw new Error("The project path escapes the chosen folder.");
+  const folderName = slugifyProjectFolderName(projectName);
+  if (folderName.length === 0) {
+    throw new Error(NAME_MESSAGES.format);
   }
-  return joinParts(meta, [name]);
+  return joinParts(meta, [folderName]);
 }
 
 /** Folder inside `basePath` where appwrite.config.json should live (relative path or "."). */

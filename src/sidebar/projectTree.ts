@@ -27,13 +27,18 @@ const PROJECT_GROUP_ASSIGNMENTS_KEY = "projectCreator.projectGroupAssignments";
 export const PROJECT_TREE_MIME =
   "application/vnd.code.tree.projectcreator.projects";
 
-export type ProjectFilter = "all" | "git" | "appwrite";
+import {
+  matchesFilter,
+  type ProjectFilter,
+  type ProjectKinds,
+} from "./projectFilter.js";
 
-export const FILTER_LABELS: Record<ProjectFilter, string> = {
-  all: "All projects",
-  git: "Git repositories",
-  appwrite: "Appwrite projects",
-};
+export {
+  FILTER_LABELS,
+  matchesFilter,
+  type ProjectFilter,
+  type ProjectKinds,
+} from "./projectFilter.js";
 
 const FILTER_STATE_KEY = "projectCreator.projectFilter";
 const FAVOURITES_KEY = "projectCreator.favouriteProjects";
@@ -54,19 +59,15 @@ export const SORT_LABELS: Record<ProjectSort, string> = {
   recent: "Last opened",
 };
 
-export interface ProjectKinds {
-  git: boolean;
-  appwrite: boolean;
-}
-
-export function matchesFilter(
-  kinds: ProjectKinds,
-  filter: ProjectFilter,
-): boolean {
-  return filter === "all" || (filter === "git" ? kinds.git : kinds.appwrite);
-}
-
 export const PROJECTS_VIEW_ID = "projectCreator.projects";
+
+export function syncHasProjects(store: CreatedProjectStore): void {
+  void vscode.commands.executeCommand(
+    "setContext",
+    "projectCreator.hasProjects",
+    store.list().length > 0,
+  );
+}
 
 export class CreatedProjectStore {
   constructor(private readonly context: vscode.ExtensionContext) {}
@@ -582,13 +583,8 @@ export class CreatedProjectsTree
       return [];
     }
     const projects = this.store.sorted();
-    void vscode.commands.executeCommand(
-      "setContext",
-      "projectCreator.hasProjects",
-      projects.length > 0,
-    );
+    syncHasProjects(this.store);
     const filter = this.store.getFilter();
-    const nonAppwrite = new Set(this.store.nonAppwrite());
     const favourites = new Set(this.store.favourites());
     const assignments = this.store.groupAssignments();
     const groups = this.store.listUserProjectGroups();
@@ -607,13 +603,10 @@ export class CreatedProjectsTree
       const kinds = exists
         ? await detectProjectKinds(project.path)
         : { git: false, appwrite: false };
-      const resolved = nonAppwrite.has(project.path)
-        ? { ...kinds, appwrite: false }
-        : kinds;
-      if (!matchesFilter(resolved, filter)) {
+      if (!matchesFilter(kinds, filter)) {
         return undefined;
       }
-      return new ProjectNode(project, exists, resolved, favourite);
+      return new ProjectNode(project, exists, kinds, favourite);
     };
 
     if (element instanceof FavouritesSectionNode) {

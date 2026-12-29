@@ -1,16 +1,25 @@
 import path from "node:path";
-import { NAME_MESSAGES, type NameValidation, type NameValidationCode } from "../protocol.js";
+import {
+  NAME_MESSAGES,
+  type NameValidation,
+  type NameValidationCode,
+} from "../protocol.js";
 import {
   appwriteLocalFolderFromPick as appwriteLocalFolderFromPickShared,
   classifyProjectName,
   gitFolderFromPick as gitFolderFromPickShared,
   MAX_PROJECT_NAME_LENGTH,
+  slugifyProjectFolderName,
   resolveAppwriteLocalDirectory as resolveAppwriteLocalDirectoryShared,
   resolveGitDirectory as resolveGitDirectoryShared,
   resolveProjectDirectory as resolveProjectDirectoryShared,
 } from "../shared/projectPaths.js";
 
-export { classifyProjectName, MAX_PROJECT_NAME_LENGTH };
+export {
+  classifyProjectName,
+  MAX_PROJECT_NAME_LENGTH,
+  slugifyProjectFolderName,
+};
 
 const GITHUB_OWNER_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
 const REPO_NAME_PATTERN = /^[A-Za-z0-9._-]+$/;
@@ -68,12 +77,21 @@ export function appwriteLocalFolderFromPick(
 }
 
 /** Git working tree relative to the project path; may use `..` for a parent repository. */
-export function resolveGitDirectory(projectPath: string, gitFolder: string): string {
+export function resolveGitDirectory(
+  projectPath: string,
+  gitFolder: string,
+): string {
   return path.resolve(resolveGitDirectoryShared(projectPath, gitFolder));
 }
 
-export function gitFolderFromPick(projectPath: string, pickedPath: string): string {
-  return gitFolderFromPickShared(path.resolve(projectPath), path.resolve(pickedPath));
+export function gitFolderFromPick(
+  projectPath: string,
+  pickedPath: string,
+): string {
+  return gitFolderFromPickShared(
+    path.resolve(projectPath),
+    path.resolve(pickedPath),
+  );
 }
 
 export function assertGithubOwner(owner: string): void {

@@ -244,7 +244,13 @@ export interface NameValidation {
 
 export type AppwriteSelection =
   | { mode: "skip" }
-  | { mode: "new"; organizationId: string; name: string; id: string; localFolder?: string }
+  | {
+      mode: "new";
+      organizationId: string;
+      name: string;
+      id: string;
+      localFolder?: string;
+    }
   | {
       mode: "existing";
       projectId: string;
@@ -254,7 +260,13 @@ export type AppwriteSelection =
     };
 
 export type GitSelection =
-  | { mode: "new"; owner: string; repoName: string; visibility: "public" | "private"; repositoryFolder?: string }
+  | {
+      mode: "new";
+      owner: string;
+      repoName: string;
+      visibility: "public" | "private";
+      repositoryFolder?: string;
+    }
   | { mode: "clone"; remoteUrl: string; repositoryFolder?: string }
   | { mode: "none"; repositoryFolder?: string };
 
@@ -288,7 +300,14 @@ export type HostToWebview =
   | { type: "gitRepositoryFolderPicked"; path: string }
   | { type: "nameFixed"; name: string }
   | { type: "savedConnections"; payload: SavedConnection[] }
-  | { type: "login"; provider: "appwrite" | "github"; status: "waiting" | "done" | "error" | "idle"; code?: string; url?: string; message?: string }
+  | {
+      type: "login";
+      provider: "appwrite" | "github";
+      status: "waiting" | "done" | "error" | "idle";
+      code?: string;
+      url?: string;
+      message?: string;
+    }
   | { type: "validation"; payload: NameValidation }
   | { type: "scan"; payload: ProjectScan }
   | { type: "repoScan"; payload: RepoScan }
@@ -307,7 +326,12 @@ export type WebviewToHost =
   | { type: "pickFolder" }
   | { type: "pickAppwriteLocalFolder"; basePath: string }
   | { type: "pickGitRepositoryFolder"; basePath: string }
-  | { type: "validateName"; rootFolder: string; projectName: string; intent: "create" | "add" | "import" }
+  | {
+      type: "validateName";
+      rootFolder: string;
+      projectName: string;
+      intent: "create" | "add" | "import";
+    }
   | { type: "scanFolder"; path: string }
   | { type: "scanFolders"; path: string }
   | { type: "scanRepository"; remoteUrl: string }
@@ -315,14 +339,41 @@ export type WebviewToHost =
   | { type: "refreshAppwrite" }
   | { type: "refreshGithub" }
   | {
-    type: "login";
-    provider: "appwrite" | "github";
-    action: "start" | "cancel" | "open" | "forget" | "switch" | "logout" | "delete";
-    credentials?: { target: "cloud" | "selfhosted"; endpoint: string; email: string; password: string; mfa: string; code: string; selfSigned: boolean; remember: boolean };
-    /** The account to switch to (`switch`), sign out (`logout`) or delete (`delete`), or the saved connection to remove (`forget`, by endpoint and email). */
-    account?: { login?: string; endpoint?: string; email?: string };
-  }
-  | { type: "fix"; fix: "appwriteInstall" | "appwriteLogin" | "githubInstall" | "githubLogin" | "createRoot" | "freeName"; rootFolder?: string; projectName?: string }
+      type: "login";
+      provider: "appwrite" | "github";
+      action:
+        | "start"
+        | "cancel"
+        | "open"
+        | "forget"
+        | "switch"
+        | "logout"
+        | "delete";
+      credentials?: {
+        target: "cloud" | "selfhosted";
+        endpoint: string;
+        email: string;
+        password: string;
+        mfa: string;
+        code: string;
+        selfSigned: boolean;
+        remember: boolean;
+      };
+      /** The account to switch to (`switch`), sign out (`logout`) or delete (`delete`), or the saved connection to remove (`forget`, by endpoint and email). */
+      account?: { login?: string; endpoint?: string; email?: string };
+    }
+  | {
+      type: "fix";
+      fix:
+        | "appwriteInstall"
+        | "appwriteLogin"
+        | "githubInstall"
+        | "githubLogin"
+        | "createRoot"
+        | "freeName";
+      rootFolder?: string;
+      projectName?: string;
+    }
   | { type: "create"; payload: CreateProjectRequest }
   | { type: "openAccounts" }
   | { type: "cancel" };
@@ -330,9 +381,11 @@ export type WebviewToHost =
 export const NAME_MESSAGES: Record<NameValidationCode, string> = {
   ok: "The target folder is available.",
   empty: "Enter a project name.",
-  format: "Use a slug: lowercase letters, numbers, and hyphens.",
-  length: "Use at most 36 characters.",
-  exists: "The target folder already exists and is not empty. You will be asked to confirm before it is emptied.",
+  format:
+    "Enter a name with letters or numbers. Spaces become hyphens in the folder name.",
+  length: "Use at most 36 characters after converting to a folder name.",
+  exists:
+    "The target folder already exists and is not empty. You will be asked to confirm before it is emptied.",
   "exists-empty": "The target folder exists and is empty. It will be reused.",
   "root-missing": "The parent folder does not exist.",
 };

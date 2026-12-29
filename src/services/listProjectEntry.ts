@@ -33,11 +33,19 @@ export async function resolveListedProjectMetadata(
   if (scan.appwrite.error) {
     return { ok: false, message: `${folder}: ${scan.appwrite.error}` };
   }
-  const appwriteLocalFolder = await discoverAppwriteLocalFolder(scan.path);
-  const appwriteDir =
-    appwriteLocalFolder === "."
-      ? scan.path
-      : resolveAppwriteLocalDirectory(scan.path, appwriteLocalFolder);
+  let appwriteLocalFolder = await discoverAppwriteLocalFolder(scan.path);
+  let appwriteDir = scan.path;
+  if (appwriteLocalFolder !== ".") {
+    try {
+      appwriteDir = resolveAppwriteLocalDirectory(
+        scan.path,
+        appwriteLocalFolder,
+      );
+    } catch {
+      appwriteLocalFolder = ".";
+      appwriteDir = scan.path;
+    }
+  }
   const appwrite =
     appwriteLocalFolder === "."
       ? scan.appwrite

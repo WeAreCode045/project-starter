@@ -1,6 +1,7 @@
 import { firstUserProblem } from "../../services/firstUserCheck.js";
 import {
   classifyProjectName,
+  pathsEqual,
   resolveAppwriteLocalDirectory,
   resolveGitDirectory,
   resolveProjectDirectory,
@@ -121,7 +122,7 @@ export function stepReason(
   }
   if (screen === "scan") {
     const scan = session.scan;
-    if (!scan || scan.path !== session.form.rootFolder.trim()) {
+    if (!scan || !pathsEqual(scan.path, session.form.rootFolder.trim())) {
       return "Scanning the folder…";
     }
     if (!scan.exists) {
@@ -260,7 +261,7 @@ function appwriteProjectBase(session: WizardSession): string {
   if (!root) {
     return "";
   }
-  if (session.form.intent === "add") {
+  if (session.form.intent === "add" || session.form.intent === "import") {
     return root;
   }
   if (classifyProjectName(session.form.projectName) !== "ok") {

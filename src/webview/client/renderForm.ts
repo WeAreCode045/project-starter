@@ -451,7 +451,7 @@ function renderProject(session: WizardSession): HTMLElement {
     text: "Choose folder",
     attrs: { type: "button", "data-action": "pickFolder" },
   });
-  const name = textInput("projectName", session.form.projectName, "my-project");
+  const name = textInput("projectName", session.form.projectName, "My project");
   section.append(el("h2", { text: "Project" }));
   const rootField = field(
     "Parent folder",
@@ -840,7 +840,7 @@ function nameHint(session: WizardSession): HTMLElement {
   if (!validation || session.form.projectName.trim().length === 0) {
     return el("p", {
       className: "hint",
-      text: "Slug, at most 36 characters. This also becomes the folder name.",
+      text: "Letters, numbers and spaces are fine; the folder name uses lowercase and hyphens (at most 36 characters).",
     });
   }
   const message = el("p", {

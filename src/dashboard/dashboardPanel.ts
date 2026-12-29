@@ -2,6 +2,7 @@ import { SharedTab } from "../shell/sharedTab.js";
 import { randomBytes } from "node:crypto";
 import * as vscode from "vscode";
 import { detectProjectKinds } from "../services/appwriteRoot.js";
+import { pathExists } from "../services/fsUtil.js";
 import { findProjects } from "../services/projectScan.js";
 import type { ProjectScan } from "../protocol.js";
 import { resolveListedProjectMetadata } from "../services/listProjectEntry.js";
@@ -78,21 +79,21 @@ export class DashboardPanel {
   private async paint(): Promise<void> {
     const favourites = new Set(this.store.favourites());
     const archived = new Set(this.store.archived());
-    const nonAppwrite = new Set(this.store.nonAppwrite());
     const projects: DashboardProject[] = await Promise.all(
       this.store.sorted().map(async (project) => {
-        const kinds = await detectProjectKinds(project.path).catch(
-          () => undefined,
-        );
+        const exists = await pathExists(project.path);
+        const kinds = exists
+          ? await detectProjectKinds(project.path)
+          : { git: false, appwrite: false };
         return {
           name: project.name,
           path: project.path,
           favourite: favourites.has(project.path),
           archived: archived.has(project.path),
           window: windowStatus(project.path),
-          exists: kinds !== undefined,
-          git: kinds?.git === true,
-          appwrite: kinds?.appwrite === true && !nonAppwrite.has(project.path),
+          exists,
+          git: kinds.git,
+          appwrite: kinds.appwrite,
         };
       }),
     );

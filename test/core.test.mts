@@ -16,21 +16,28 @@ import {
   resolveAppwriteLocalDirectory,
   resolveGitDirectory,
   resolveProjectDirectory,
+  slugifyProjectFolderName,
 } from "../src/services/validation.ts";
 
-test("project names stay in slug form", () => {
+test("project names may use spaces and capitals and become folder slugs", () => {
   assert.equal(classifyProjectName("demo-app"), "ok");
-  assert.equal(classifyProjectName("Demo"), "format");
+  assert.equal(classifyProjectName("My Cool App"), "ok");
+  assert.equal(classifyProjectName("Demo"), "ok");
   assert.equal(classifyProjectName(""), "empty");
-  assert.equal(classifyProjectName("a".repeat(37)), "length");
+  assert.equal(classifyProjectName("!!!"), "format");
+  assert.equal(slugifyProjectFolderName("My Cool App"), "my-cool-app");
 });
 
 test("project directory cannot escape the root", () => {
   const target = resolveProjectDirectory("/tmp/projects", "demo-app");
   assert.equal(target, "/tmp/projects/demo-app");
+  assert.equal(
+    resolveProjectDirectory("/tmp/projects", "My Cool App"),
+    "/tmp/projects/my-cool-app",
+  );
   assert.throws(
     () => resolveProjectDirectory("/tmp/projects", "../demo"),
-    /slug|invalid|hyphen/i,
+    /letters|numbers|folder/i,
   );
 });
 

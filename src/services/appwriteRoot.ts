@@ -1,6 +1,7 @@
 import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { resolveAppwriteLocalDirectory } from "../shared/projectPaths.js";
+import { isNonAppwrite } from "./projectFlags.js";
 import { gitRepositoryDirectory } from "./gitRoot.js";
 import { scanAppwriteConfig } from "./projectScan.js";
 
@@ -76,15 +77,25 @@ export async function discoverAppwriteLocalFolder(
     );
     if (
       nestedGit &&
-      !searchRoots.some(
-        (root) => path.resolve(folder) === path.resolve(root),
-      )
+      !searchRoots.some((root) => path.resolve(folder) === path.resolve(root))
     ) {
       return undefined;
     }
     if (await hasAppwriteConfig(folder)) {
       const rel = path.relative(projectPath, folder).replace(/\\/g, "/");
-      return rel.length > 0 ? rel : ".";
+      const candidate = rel.length > 0 ? rel : ".";
+      if (
+        candidate !== "." &&
+        (candidate.includes("..") || path.isAbsolute(candidate))
+      ) {
+        return undefined;
+      }
+      try {
+        resolveAppwriteLocalDirectory(projectPath, candidate);
+        return candidate;
+      } catch {
+        return undefined;
+      }
     }
     for (const child of await listChildDirectories(folder)) {
       const found = await visit(child, depth + 1);
@@ -105,19 +116,35 @@ export async function discoverAppwriteLocalFolder(
 }
 
 /** Absolute path to the folder that holds (or will hold) appwrite.config.json for this listed project. */
+function projectBasePath(projectPath: string): string {
+  return projectPath.replace(/[\\/]+$/, "");
+}
+
+function resolveAppwriteDirectory(
+  projectPath: string,
+  localFolder: string,
+): string {
+  try {
+    return resolveAppwriteLocalDirectory(projectPath, localFolder);
+  } catch {
+    return projectBasePath(projectPath);
+  }
+}
+
 export async function appwriteDirectory(projectPath: string): Promise<string> {
+  const base = projectBasePath(projectPath);
   const stored = storedAppwriteFolder(projectPath);
   if (stored !== ".") {
-    return resolveAppwriteLocalDirectory(projectPath, stored);
+    return resolveAppwriteDirectory(projectPath, stored);
   }
   if (await hasAppwriteConfig(projectPath)) {
-    return projectPath.replace(/[\\/]+$/, "");
+    return base;
   }
   const discovered = await discoverAppwriteLocalFolder(projectPath);
   if (discovered !== ".") {
-    return resolveAppwriteLocalDirectory(projectPath, discovered);
+    return resolveAppwriteDirectory(projectPath, discovered);
   }
-  return projectPath.replace(/[\\/]+$/, "");
+  return base;
 }
 
 export async function detectAppwriteLinked(
@@ -132,8 +159,16 @@ export async function detectProjectKinds(
   projectPath: string,
 ): Promise<{ git: boolean; appwrite: boolean }> {
   const gitRoot = await gitRepositoryDirectory(projectPath);
+  let appwrite = false;
+  if (!isNonAppwrite(projectPath)) {
+    try {
+      appwrite = await detectAppwriteLinked(projectPath);
+    } catch {
+      appwrite = false;
+    }
+  }
   return {
     git: gitRoot.length > 0,
-    appwrite: await detectAppwriteLinked(projectPath),
+    appwrite,
   };
 }

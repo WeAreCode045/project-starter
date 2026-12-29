@@ -315,6 +315,10 @@ function chooseStart(value: string): void {
   session.startChosen = true;
   session.importMode = "single";
   session.importState = { status: "idle", message: "" };
+  if (value === "import") {
+    session.form.appwriteLocalFolder = ".";
+    session.form.gitRepositoryFolder = ".";
+  }
   session.screenIndex = Math.max(0, wizardScreens(session).indexOf("project"));
   scheduleValidation();
   scheduleRepoScan();
@@ -624,6 +628,9 @@ function applyHostMessage(message: HostToWebview | undefined): void {
   }
   if (message.type === "folderPicked") {
     session.form.rootFolder = message.path;
+    if (session.form.intent === "import") {
+      session.form.appwriteLocalFolder = ".";
+    }
     scheduleValidation();
     return;
   }

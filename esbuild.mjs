@@ -88,6 +88,7 @@ if (testsOnly) {
       "test/projectRemove.test.mts",
       "test/notifications.test.mts",
       "test/projectGroupState.test.mts",
+      "test/projectTree.test.mts",
     ],
     bundle: true,
     outdir: "dist/test",

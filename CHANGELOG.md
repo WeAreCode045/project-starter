@@ -2,6 +2,15 @@
 
 All notable changes to **Project Starter: for Appwrite & Github Projects**.
 
+## 3.8.3 — 2026-12-29
+
+### Fixed
+
+- **Empty editor window** (no folder open): the Projects sidebar shows your saved project list instead of the “No projects yet” welcome when you already have projects.
+- **Dashboard** lists plain projects without Git or Appwrite reliably (folder existence and project kind detection no longer mis-label or hide them).
+- **Project name** can use spaces and capitals in the wizard and project list; the folder on disk uses a safe slug derived from the name.
+- **Import existing local project** (and scan or add) without Appwrite: local folder validation uses the Appwrite project base when present, paths are compared reliably, configs are discovered outside the listed project folder when needed, and the import wizard resets correctly when you change how you start.
+
 ## 3.8.1 — 2026-12-29
 
 ### Fixed

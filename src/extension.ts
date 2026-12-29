@@ -8,6 +8,7 @@ import { DetailsPanel } from "./details/detailsPanel.js";
 import {
   CreatedProjectStore,
   CreatedProjectsTree,
+  syncHasProjects,
   FILTER_LABELS,
   GroupNode,
   type ProjectFilter,
@@ -50,6 +51,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const output = vscode.window.createOutputChannel("Project Creator");
   const store = new CreatedProjectStore(context);
   const projectsTree = new CreatedProjectsTree(store);
+  syncHasProjects(store);
   context.subscriptions.push(output, projectsTree);
   setNonAppwriteSource((projectPath) =>
     store.nonAppwrite().includes(projectPath),
@@ -81,6 +83,7 @@ export function activate(context: vscode.ExtensionContext): void {
   });
   context.subscriptions.push(dragAndDrop);
   context.subscriptions.push(view);
+  projectsTree.refresh();
   context.subscriptions.push(
     projectsTree.onDidChangeTreeData(() => DashboardPanel.refresh()),
   );

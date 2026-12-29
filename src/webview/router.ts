@@ -48,6 +48,7 @@ import {
   classifyProjectName,
   resolveAppwriteLocalDirectory,
   resolveProjectDirectory,
+  slugifyProjectFolderName,
   validationResult,
 } from "../services/validation.js";
 
@@ -563,7 +564,10 @@ async function runFix(
         () => true,
         () => false,
       );
-    const candidate = await firstFreeName(name, exists);
+    const candidate = await firstFreeName(
+      slugifyProjectFolderName(name),
+      exists,
+    );
     host.post({ type: "nameFixed", name: candidate });
     return;
   }
