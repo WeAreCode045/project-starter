@@ -78,14 +78,3 @@ export async function assertGitRepository(projectPath: string, gitFolder: string
   }
   return gitTopLevel(resolved);
 }
-
-export async function detectProjectKinds(
-  projectPath: string,
-): Promise<{ git: boolean; appwrite: boolean }> {
-  const scan = await scanProjectFolder(projectPath);
-  const gitRoot = await gitRepositoryDirectory(projectPath);
-  return {
-    git: gitRoot.length > 0,
-    appwrite: scan.appwrite.found && !scan.appwrite.error,
-  };
-}

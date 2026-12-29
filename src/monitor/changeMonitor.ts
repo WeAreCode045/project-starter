@@ -2,9 +2,14 @@ import path from "node:path";
 import * as vscode from "vscode";
 import { applyAlignState, loadAlignState } from "../details/alignPanel.js";
 import type { AlignAction, AlignDiff } from "../services/alignDiff.js";
-import { checkGitBehind, diffSignature, projectIntervalMs, pullFastForward } from "../services/changeCheck.js";
+import {
+  checkGitBehind,
+  diffSignature,
+  projectIntervalMs,
+  pullFastForward,
+} from "../services/changeCheck.js";
 import { formatCommandError } from "../services/errors.js";
-import { detectProjectKinds } from "../services/gitRoot.js";
+import { detectProjectKinds } from "../services/appwriteRoot.js";
 import { getAlertPrefs } from "../services/projectFlags.js";
 import { notificationLog } from "./notificationLog.js";
 import type { CreatedProjectStore } from "../sidebar/projectTree.js";
@@ -45,18 +50,36 @@ export class ChangeMonitor implements vscode.Disposable {
   /** Runs both checks now for the projects that have notifications switched on, and reports when nothing needs attention. */
   async runNow(): Promise<void> {
     const kinds = ["config", "git"] as const;
-    if (!this.store.list().some((project) => this.wants("config", project.path) || this.wants("git", project.path))) {
-      void vscode.window.showInformationMessage("No project has notifications switched on. Turn them on in the details of a project.");
+    if (
+      !this.store
+        .list()
+        .some(
+          (project) =>
+            this.wants("config", project.path) ||
+            this.wants("git", project.path),
+        )
+    ) {
+      void vscode.window.showInformationMessage(
+        "No project has notifications switched on. Turn them on in the details of a project.",
+      );
       return;
     }
     let notified = 0;
-    await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: "Checking projects for changes" }, async () => {
-      for (const kind of kinds) {
-        notified += await this.check(kind, true);
-      }
-    });
+    await vscode.window.withProgress(
+      {
+        location: vscode.ProgressLocation.Notification,
+        title: "Checking projects for changes",
+      },
+      async () => {
+        for (const kind of kinds) {
+          notified += await this.check(kind, true);
+        }
+      },
+    );
     if (notified === 0) {
-      void vscode.window.showInformationMessage("No changes found: the configs are aligned and the repositories are up to date.");
+      void vscode.window.showInformationMessage(
+        "No changes found: the configs are aligned and the repositories are up to date.",
+      );
     }
   }
 
@@ -82,8 +105,14 @@ export class ChangeMonitor implements vscode.Disposable {
   /** The minutes between two checks of a project: its own interval, else the extension setting. */
   private dueAfterMs(kind: Kind, projectPath: string): number {
     const prefs = getAlertPrefs(projectPath);
-    const setting = vscode.workspace.getConfiguration(`projectCreator.alerts.${kind}`).get<number>("intervalMinutes", DEFAULT_MINUTES[kind]);
-    return projectIntervalMs(kind === "config" ? prefs.configMinutes : prefs.gitMinutes, setting, DEFAULT_MINUTES[kind]);
+    const setting = vscode.workspace
+      .getConfiguration(`projectCreator.alerts.${kind}`)
+      .get<number>("intervalMinutes", DEFAULT_MINUTES[kind]);
+    return projectIntervalMs(
+      kind === "config" ? prefs.configMinutes : prefs.gitMinutes,
+      setting,
+      DEFAULT_MINUTES[kind],
+    );
   }
 
   private clear(): void {
@@ -98,7 +127,9 @@ export class ChangeMonitor implements vscode.Disposable {
   }
 
   private seen(): Record<string, string> {
-    return this.context.globalState.get<Record<string, string>>(STATE_KEY) ?? {};
+    return (
+      this.context.globalState.get<Record<string, string>>(STATE_KEY) ?? {}
+    );
   }
 
   private async remember(key: string, value: string): Promise<void> {
@@ -125,11 +156,17 @@ export class ChangeMonitor implements vscode.Disposable {
           continue;
         }
         const runKey = `${kind}:${project.path}`;
-        if (!force && Date.now() - (this.lastRun.get(runKey) ?? 0) < this.dueAfterMs(kind, project.path) - TICK_MS / 2) {
+        if (
+          !force &&
+          Date.now() - (this.lastRun.get(runKey) ?? 0) <
+            this.dueAfterMs(kind, project.path) - TICK_MS / 2
+        ) {
           continue;
         }
         this.lastRun.set(runKey, Date.now());
-        const exists = await detectProjectKinds(project.path).catch(() => undefined);
+        const exists = await detectProjectKinds(project.path).catch(
+          () => undefined,
+        );
         if (!exists) {
           continue;
         }
@@ -137,11 +174,14 @@ export class ChangeMonitor implements vscode.Disposable {
           exists.appwrite = false;
         }
         try {
-          notified += kind === "config"
-            ? await this.checkConfig(project, exists.appwrite, force)
-            : await this.checkGit(project, checkedRoots, force);
+          notified +=
+            kind === "config"
+              ? await this.checkConfig(project, exists.appwrite, force)
+              : await this.checkGit(project, checkedRoots, force);
         } catch (error) {
-          this.output.appendLine(`[alerts:${kind}] ${project.name}: ${formatCommandError(error)}`);
+          this.output.appendLine(
+            `[alerts:${kind}] ${project.name}: ${formatCommandError(error)}`,
+          );
         }
       }
     } finally {
@@ -150,7 +190,11 @@ export class ChangeMonitor implements vscode.Disposable {
     return notified;
   }
 
-  private async checkConfig(project: { name: string; path: string }, hasConfig: boolean, force: boolean): Promise<number> {
+  private async checkConfig(
+    project: { name: string; path: string },
+    hasConfig: boolean,
+    force: boolean,
+  ): Promise<number> {
     if (!hasConfig) {
       return 0;
     }
@@ -170,15 +214,21 @@ export class ChangeMonitor implements vscode.Disposable {
     }
     await this.remember(key, signature);
     const text = `${project.name}: appwrite.config.json no longer matches the Appwrite project (${diffs.length} difference${diffs.length === 1 ? "" : "s"}).`;
-    await notificationLog.add({ kind: "config", projectName: project.name, projectPath: project.path, message: text });
-    void vscode.window.showWarningMessage(
-      text,
-      "Review differences",
-    ).then((choice) => {
-      if (choice === "Review differences") {
-        void vscode.commands.executeCommand("projectCreator.alignConfig", { projectPath: project.path });
-      }
+    await notificationLog.add({
+      kind: "config",
+      projectName: project.name,
+      projectPath: project.path,
+      message: text,
     });
+    void vscode.window
+      .showWarningMessage(text, "Review differences")
+      .then((choice) => {
+        if (choice === "Review differences") {
+          void vscode.commands.executeCommand("projectCreator.alignConfig", {
+            projectPath: project.path,
+          });
+        }
+      });
     return 1;
   }
 
@@ -190,27 +240,45 @@ export class ChangeMonitor implements vscode.Disposable {
   ): Promise<AlignDiff[]> {
     const pull = getAlertPrefs(project.path).config === "pull";
     // Pushing never deletes Appwrite resources on its own, and Git-linked sites and functions deploy through Git.
-    const eligible = pull ? diffs : diffs.filter((diff) => diff.presence !== "remote-only" && !diff.appwriteBlocked);
+    const eligible = pull
+      ? diffs
+      : diffs.filter(
+          (diff) => diff.presence !== "remote-only" && !diff.appwriteBlocked,
+        );
     const remaining = diffs.filter((diff) => !eligible.includes(diff));
     if (eligible.length === 0) {
       return remaining;
     }
     const action: AlignAction = pull ? "config" : "appwrite";
-    const choices: Record<string, AlignAction> = Object.fromEntries(eligible.map((diff) => [diff.id, action]));
+    const choices: Record<string, AlignAction> = Object.fromEntries(
+      eligible.map((diff) => [diff.id, action]),
+    );
     try {
-      await applyAlignState(project.path, { ...state, diffs: eligible }, choices);
+      await applyAlignState(
+        project.path,
+        { ...state, diffs: eligible },
+        choices,
+      );
       void vscode.window.showInformationMessage(
         `${project.name}: ${eligible.length} difference${eligible.length === 1 ? "" : "s"} aligned automatically (${pull ? "Appwrite pulled to local" : "local pushed to Appwrite"}).`,
       );
       return remaining;
     } catch (error) {
-      this.output.appendLine(`[alerts:config] ${project.name}: auto align failed: ${formatCommandError(error)}`);
-      void vscode.window.showErrorMessage(`${project.name}: automatic align failed: ${formatCommandError(error)}`);
+      this.output.appendLine(
+        `[alerts:config] ${project.name}: auto align failed: ${formatCommandError(error)}`,
+      );
+      void vscode.window.showErrorMessage(
+        `${project.name}: automatic align failed: ${formatCommandError(error)}`,
+      );
       return diffs;
     }
   }
 
-  private async checkGit(project: { name: string; path: string }, checkedRoots: Set<string>, force: boolean): Promise<number> {
+  private async checkGit(
+    project: { name: string; path: string },
+    checkedRoots: Set<string>,
+    force: boolean,
+  ): Promise<number> {
     const result = await checkGitBehind(project.path);
     if (!result || checkedRoots.has(result.root)) {
       return 0;
@@ -227,22 +295,30 @@ export class ChangeMonitor implements vscode.Disposable {
     await this.remember(key, result.upstreamCommit);
     const latest = result.subjects[0] ? ` Latest: ${result.subjects[0]}` : "";
     const text = `${project.name} (${path.basename(result.root)}): ${result.behind} new commit${result.behind === 1 ? "" : "s"} on ${result.upstream}.${latest}`;
-    await notificationLog.add({ kind: "git", projectName: project.name, projectPath: project.path, message: text });
-    void vscode.window.showInformationMessage(
-      text,
-      "Pull (fast-forward)",
-    ).then(async (choice) => {
-      if (choice !== "Pull (fast-forward)") {
-        return;
-      }
-      try {
-        await pullFastForward(result.root);
-        await this.remember(key, "");
-        void vscode.window.showInformationMessage(`${project.name} is up to date.`);
-      } catch (error) {
-        void vscode.window.showErrorMessage(`Pull failed: ${formatCommandError(error)}`);
-      }
+    await notificationLog.add({
+      kind: "git",
+      projectName: project.name,
+      projectPath: project.path,
+      message: text,
     });
+    void vscode.window
+      .showInformationMessage(text, "Pull (fast-forward)")
+      .then(async (choice) => {
+        if (choice !== "Pull (fast-forward)") {
+          return;
+        }
+        try {
+          await pullFastForward(result.root);
+          await this.remember(key, "");
+          void vscode.window.showInformationMessage(
+            `${project.name} is up to date.`,
+          );
+        } catch (error) {
+          void vscode.window.showErrorMessage(
+            `Pull failed: ${formatCommandError(error)}`,
+          );
+        }
+      });
     return 1;
   }
 }

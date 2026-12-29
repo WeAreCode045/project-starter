@@ -9,6 +9,10 @@ import {
   gitRepositoryDirectory,
   storedGitFolder,
 } from "../services/gitRoot.js";
+import {
+  appwriteDirectory,
+  storedAppwriteFolder,
+} from "../services/appwriteRoot.js";
 import { readGitRemote } from "../sidebar/projectTree.js";
 import path from "node:path";
 import {
@@ -431,11 +435,12 @@ export async function renderDetails(
           (item) => item.id === mode.id,
         )
       : undefined;
+  const configRoot = await appwriteDirectory(mode.projectPath);
   const envDirectory =
     mode.kind === "project"
-      ? mode.projectPath
+      ? configRoot
       : resource?.path
-        ? path.join(mode.projectPath, resource.path)
+        ? path.join(configRoot, resource.path)
         : "";
   const envFiles = envDirectory ? await readEnvFiles(envDirectory) : [];
   const env = envCard(
@@ -446,13 +451,23 @@ export async function renderDetails(
   );
   const gitFolder =
     mode.kind === "project" ? storedGitFolder(mode.projectPath) : ".";
+  const appwriteFolder =
+    mode.kind === "project" ? storedAppwriteFolder(mode.projectPath) : ".";
   const gitRoot =
     mode.kind === "project"
       ? await gitRepositoryDirectory(mode.projectPath)
       : "";
   const body =
     mode.kind === "project"
-      ? await projectPage(settings, mode.projectPath, env, gitFolder, gitRoot)
+      ? await projectPage(
+          settings,
+          mode.projectPath,
+          env,
+          gitFolder,
+          gitRoot,
+          appwriteFolder,
+          configRoot,
+        )
       : resourcePage(
           settings,
           mode.group,
@@ -460,7 +475,7 @@ export async function renderDetails(
           env,
           mode.group === "sites" && resource?.path
             ? await readNoindex(
-                path.join(mode.projectPath, resource.path),
+                path.join(configRoot, resource.path),
                 resource.outputDirectory,
               ).catch(() => false)
             : false,
@@ -516,6 +531,8 @@ async function projectPage(
   env: string,
   gitFolder: string,
   gitRoot: string,
+  appwriteFolder: string,
+  appwriteRoot: string,
 ): Promise<string> {
   const snapshot = await loadAppwriteSnapshot().catch(() => undefined);
   const projects = (snapshot?.projects ?? [])
@@ -543,9 +560,13 @@ async function projectPage(
     ? `<section class="card"><div class="card-head"><h2>Git</h2><div class="card-tools">${github ? iconButton("openRepo", "Open the repository on GitHub", ICONS.console) : ""}</div></div><dl class="facts"><div><dt>Remote</dt><dd><code>${escapeText(settings.gitRemote)}</code></dd></div>${gitRoot ? `<div><dt>Repository</dt><dd><code>${escapeText(gitRoot)}</code></dd></div>` : ""}${gitFolder !== "." ? `<div><dt>Linked as</dt><dd><code>${escapeText(gitFolder)}</code></dd></div>` : ""}</dl></section>`
     : `${notLinked("Git repository")}<form class="card" data-type="linkGit"><div class="card-head"><h2>Link a Git repository</h2></div>${field("Action", `<select name="mode"><option value="existing">Use existing</option><option value="new">Create</option><option value="clone">Clone</option></select>`)}${gitFolderField}<hr class="divider">${grid(field("Owner", input("owner", "")), field("Repository", input("repoName", "")))}${field("Visibility", `<select name="visibility"><option value="private">Private</option><option value="public">Public</option></select>`)}${field("Clone URL", input("remoteUrl", "", "https://github.com/owner/repo.git"))}<div class="actions"><button type="button" data-action="send">Link</button></div></form>`;
   const consoleUrl = appwriteConsoleUrl(settings.endpoint, settings.projectId);
+  const appwriteFolderField = field(
+    "Local folder",
+    `<div class="row"><input name="localFolder" value="${escapeAttr(appwriteFolder)}" placeholder="backend" aria-label="Local folder"><button type="button" class="secondary" data-action="pickAppwriteFolder">Choose folder</button></div><p class="hint">Folder inside this project for appwrite.config.json (use <code>.</code> for the project root).</p>`,
+  );
   const appwrite = settings.projectId
-    ? `<section class="card"><div class="card-head"><h2>Appwrite project</h2><div class="card-tools">${iconButton("align", "Align Appwrite config", ICONS.align)}${consoleUrl ? iconButton("openConsole", "Open the project in the Appwrite console", ICONS.console, ' data-kind="project"') : ""}</div></div><dl class="facts"><div><dt>Project</dt><dd><code>${escapeText(settings.projectId)}</code></dd></div><div><dt>Endpoint</dt><dd><code>${escapeText(settings.endpoint) || "—"}</code></dd></div><div><dt>Organization</dt><dd><code>${escapeText(settings.organizationId) || "—"}</code></dd></div></dl></section>`
-    : `${notLinked("Appwrite project")}<form class="card" data-type="linkAppwrite"><div class="card-head"><h2>Link an Appwrite project</h2></div>${field("Action", `<select name="mode"><option value="existing">Choose existing</option><option value="new">Create new</option></select>`)}${field("Existing project", `<select name="projectId"><option value="">Choose</option>${projects}</select>`)}${field("Local folder", `<div class="row"><input name="localFolder" value="." placeholder="backend" aria-label="Local folder"><button type="button" class="secondary" data-action="pickAppwriteFolder">Choose folder</button></div><p class="hint">Folder inside this project for appwrite.config.json (use . for the project root).</p>`)}<hr class="divider">${grid(field("Organization", `<select name="organizationId"><option value="">Choose</option>${orgs}</select>`), field("Name", input("name", settings.projectName)))}${field("ID", input("id", settings.projectName))}<div class="actions"><button type="button" data-action="send">Link</button></div></form>`;
+    ? `<section class="card"><div class="card-head"><h2>Appwrite project</h2><div class="card-tools">${iconButton("align", "Align Appwrite config", ICONS.align)}${consoleUrl ? iconButton("openConsole", "Open the project in the Appwrite console", ICONS.console, ' data-kind="project"') : ""}</div></div><dl class="facts"><div><dt>Project</dt><dd><code>${escapeText(settings.projectId)}</code></dd></div><div><dt>Endpoint</dt><dd><code>${escapeText(settings.endpoint) || "—"}</code></dd></div><div><dt>Organization</dt><dd><code>${escapeText(settings.organizationId) || "—"}</code></dd></div>${appwriteFolder !== "." ? `<div><dt>Config folder</dt><dd><code>${escapeText(appwriteFolder)}</code></dd></div>` : ""}${appwriteRoot && appwriteRoot !== projectPath ? `<div><dt>Config path</dt><dd><code>${escapeText(appwriteRoot)}</code></dd></div>` : ""}</dl></section>`
+    : `${notLinked("Appwrite project")}<form class="card" data-type="linkAppwrite"><div class="card-head"><h2>Link an Appwrite project</h2></div>${field("Action", `<select name="mode"><option value="existing">Choose existing</option><option value="new">Create new</option></select>`)}${field("Existing project", `<select name="projectId"><option value="">Choose</option>${projects}</select>`)}${appwriteFolderField}<hr class="divider">${grid(field("Organization", `<select name="organizationId"><option value="">Choose</option>${orgs}</select>`), field("Name", input("name", settings.projectName)))}${field("ID", input("id", settings.projectName))}<div class="actions"><button type="button" data-action="send">Link</button></div></form>`;
   const subtabs = tabList(
     "subtab",
     [

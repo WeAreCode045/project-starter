@@ -31,13 +31,22 @@ const webviewBuild = {
 function copyWebviewAssets() {
   const destination = path.join(root, "dist", "webview");
   mkdirSync(destination, { recursive: true });
-  cpSync(path.join(root, "src", "webview", "ui.html"), path.join(destination, "ui.html"));
-  cpSync(path.join(root, "src", "webview", "styles.css"), path.join(destination, "styles.css"));
+  cpSync(
+    path.join(root, "src", "webview", "ui.html"),
+    path.join(destination, "ui.html"),
+  );
+  cpSync(
+    path.join(root, "src", "webview", "styles.css"),
+    path.join(destination, "styles.css"),
+  );
 }
 
 async function rebuildAll() {
   console.log("Build started");
-  await Promise.all([esbuild.build(extensionBuild), esbuild.build(webviewBuild)]);
+  await Promise.all([
+    esbuild.build(extensionBuild),
+    esbuild.build(webviewBuild),
+  ]);
   copyWebviewAssets();
   console.log("Build finished");
 }
@@ -56,7 +65,30 @@ function debounce(callback, waitMs) {
 
 if (testsOnly) {
   await esbuild.build({
-    entryPoints: ["test/core.test.mts", "test/template.test.mts", "test/align.test.mts", "test/externalLinks.test.mts", "test/resourceDelete.test.mts", "test/fixes.test.mts", "test/folders.test.mts", "test/cliLogin.test.mts", "test/firstUser.test.mts", "test/projectScan.test.mts", "test/projectSource.test.mts", "test/envVars.test.mts", "test/changeCheck.test.mts", "test/dashboard.test.mts", "test/wizardSteps.test.mts", "test/instanceGroups.test.mts", "test/tools.test.mts", "test/schema.test.mts", "test/siteSeo.test.mts", "test/projectRemove.test.mts", "test/notifications.test.mts"],
+    entryPoints: [
+      "test/core.test.mts",
+      "test/template.test.mts",
+      "test/align.test.mts",
+      "test/externalLinks.test.mts",
+      "test/resourceDelete.test.mts",
+      "test/fixes.test.mts",
+      "test/folders.test.mts",
+      "test/cliLogin.test.mts",
+      "test/firstUser.test.mts",
+      "test/projectScan.test.mts",
+      "test/projectSource.test.mts",
+      "test/envVars.test.mts",
+      "test/changeCheck.test.mts",
+      "test/dashboard.test.mts",
+      "test/wizardSteps.test.mts",
+      "test/instanceGroups.test.mts",
+      "test/tools.test.mts",
+      "test/schema.test.mts",
+      "test/siteSeo.test.mts",
+      "test/projectRemove.test.mts",
+      "test/notifications.test.mts",
+      "test/projectGroupState.test.mts",
+    ],
     bundle: true,
     outdir: "dist/test",
     format: "cjs",

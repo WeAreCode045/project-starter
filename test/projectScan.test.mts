@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { discoverAppwriteLocalFolder } from "../src/services/appwriteRoot.ts";
 import {
   detectKinds,
   findProjects,
@@ -91,7 +92,21 @@ test("every folder below a root that holds a repository or an Appwrite config is
   });
 });
 
-test("nested Appwrite configs inside a Git project are found", async () => {
+test("discoverAppwriteLocalFolder finds a config below the Git root", async () => {
+  const root = await temp();
+  await mkdir(path.join(root, "mono", ".git"), { recursive: true });
+  await mkdir(path.join(root, "mono", "backend"), { recursive: true });
+  await writeFile(
+    path.join(root, "mono", "backend", "appwrite.config.json"),
+    JSON.stringify({ projectId: "api" }),
+  );
+  assert.equal(
+    await discoverAppwriteLocalFolder(path.join(root, "mono")),
+    "backend",
+  );
+});
+
+test("nested Appwrite configs inside a Git project are not separate projects", async () => {
   const root = await temp();
   await mkdir(path.join(root, "mono", ".git"), { recursive: true });
   await mkdir(path.join(root, "mono", "backend"), { recursive: true });
@@ -102,6 +117,6 @@ test("nested Appwrite configs inside a Git project are found", async () => {
   const found = await findProjects(root);
   assert.deepEqual(
     found.map((item) => path.relative(root, item.path)),
-    ["mono", path.join("mono", "backend")],
+    ["mono"],
   );
 });

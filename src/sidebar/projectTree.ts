@@ -1,5 +1,4 @@
 import { access } from "node:fs/promises";
-import path from "node:path";
 import * as vscode from "vscode";
 import {
   CREATED_PROJECTS_STATE_KEY,
@@ -10,8 +9,23 @@ import {
 } from "./projectStore.js";
 import type { ResourceSummary } from "./projectConfig.js";
 import { parseAlertPrefs, type AlertPrefs } from "../services/projectFlags.js";
-import { detectProjectKinds } from "../services/gitRoot.js";
+import { detectProjectKinds } from "../services/appwriteRoot.js";
 import { WINDOW_LABELS, windowStatus } from "../services/windowRegistry.js";
+import {
+  canDeleteUserProjectGroup,
+  newUserProjectGroup,
+  parseGroupAssignments,
+  parseUserProjectGroups,
+  planSidebarSections,
+  type UserProjectGroup,
+} from "./projectGroupState.js";
+
+export type { UserProjectGroup } from "./projectGroupState.js";
+
+const PROJECT_GROUPS_KEY = "projectCreator.userProjectGroups";
+const PROJECT_GROUP_ASSIGNMENTS_KEY = "projectCreator.projectGroupAssignments";
+export const PROJECT_TREE_MIME =
+  "application/vnd.code.tree.projectcreator.projects";
 
 export type ProjectFilter = "all" | "git" | "appwrite";
 
@@ -29,6 +43,7 @@ const NON_APPWRITE_KEY = "projectCreator.nonAppwriteProjects";
 const ALERTS_KEY = "projectCreator.projectAlerts";
 const SORT_KEY = "projectCreator.projectSort";
 const GIT_FOLDER_KEY = "projectCreator.gitFolders";
+const APPWRITE_FOLDER_KEY = "projectCreator.appwriteFolders";
 const DASHBOARD_PREFS_KEY = "projectCreator.dashboardPrefs";
 const OPENED_KEY = "projectCreator.lastOpened";
 
@@ -200,6 +215,63 @@ export class CreatedProjectStore {
     return this.setMember(FAVOURITES_KEY, projectPath, on);
   }
 
+  isFavourite(projectPath: string): boolean {
+    return this.favourites().includes(projectPath);
+  }
+
+  listUserProjectGroups(): UserProjectGroup[] {
+    return parseUserProjectGroups(
+      this.context.globalState.get(PROJECT_GROUPS_KEY),
+    );
+  }
+
+  groupAssignments(): Record<string, string> {
+    return parseGroupAssignments(
+      this.context.globalState.get(PROJECT_GROUP_ASSIGNMENTS_KEY),
+    );
+  }
+
+  projectUserGroupId(projectPath: string): string | undefined {
+    return this.groupAssignments()[projectPath];
+  }
+
+  async createUserProjectGroup(
+    name: string,
+  ): Promise<UserProjectGroup | undefined> {
+    const trimmed = name.trim();
+    if (!trimmed) {
+      return undefined;
+    }
+    const group = newUserProjectGroup(trimmed);
+    await this.context.globalState.update(PROJECT_GROUPS_KEY, [
+      ...this.listUserProjectGroups(),
+      group,
+    ]);
+    return group;
+  }
+
+  async deleteUserProjectGroup(groupId: string): Promise<boolean> {
+    if (!canDeleteUserProjectGroup(groupId, this.groupAssignments())) {
+      return false;
+    }
+    const next = this.listUserProjectGroups().filter((g) => g.id !== groupId);
+    await this.context.globalState.update(PROJECT_GROUPS_KEY, next);
+    return true;
+  }
+
+  async setProjectUserGroup(
+    projectPath: string,
+    groupId: string | null,
+  ): Promise<void> {
+    const all = { ...this.groupAssignments() };
+    if (!groupId) {
+      delete all[projectPath];
+    } else {
+      all[projectPath] = groupId;
+    }
+    await this.context.globalState.update(PROJECT_GROUP_ASSIGNMENTS_KEY, all);
+  }
+
   setArchived(projectPath: string, on: boolean): Promise<void> {
     return this.setMember(ARCHIVED_KEY, projectPath, on);
   }
@@ -220,6 +292,7 @@ export class CreatedProjectStore {
   async remove(projectPath: string): Promise<void> {
     await this.setMember(FAVOURITES_KEY, projectPath, false);
     await this.setMember(ARCHIVED_KEY, projectPath, false);
+    await this.setProjectUserGroup(projectPath, null);
     const gitFolders = {
       ...(this.context.globalState.get<Record<string, string>>(
         GIT_FOLDER_KEY,
@@ -227,6 +300,13 @@ export class CreatedProjectStore {
     };
     delete gitFolders[projectPath];
     await this.context.globalState.update(GIT_FOLDER_KEY, gitFolders);
+    const appwriteFolders = {
+      ...(this.context.globalState.get<Record<string, string>>(
+        APPWRITE_FOLDER_KEY,
+      ) ?? {}),
+    };
+    delete appwriteFolders[projectPath];
+    await this.context.globalState.update(APPWRITE_FOLDER_KEY, appwriteFolders);
     await this.context.globalState.update(
       CREATED_PROJECTS_STATE_KEY,
       removeProject(this.list(), projectPath),
@@ -257,9 +337,68 @@ export class CreatedProjectStore {
     }
     await this.context.globalState.update(GIT_FOLDER_KEY, all);
   }
+
+  appwriteFolder(projectPath: string): string {
+    const stored =
+      this.context.globalState.get<Record<string, string>>(
+        APPWRITE_FOLDER_KEY,
+      ) ?? {};
+    return typeof stored[projectPath] === "string" &&
+      stored[projectPath].trim().length > 0
+      ? stored[projectPath].trim()
+      : ".";
+  }
+
+  async setAppwriteFolder(projectPath: string, folder: string): Promise<void> {
+    const trimmed = folder.trim() || ".";
+    const all = {
+      ...(this.context.globalState.get<Record<string, string>>(
+        APPWRITE_FOLDER_KEY,
+      ) ?? {}),
+    };
+    if (trimmed === ".") {
+      delete all[projectPath];
+    } else {
+      all[projectPath] = trimmed;
+    }
+    await this.context.globalState.update(APPWRITE_FOLDER_KEY, all);
+  }
 }
 
-export type SidebarNode = ProjectNode | GroupNode | ResourceNode;
+export type SidebarNode =
+  | ProjectNode
+  | GroupNode
+  | ResourceNode
+  | FavouritesSectionNode
+  | UserProjectGroupNode;
+
+export class FavouritesSectionNode extends vscode.TreeItem {
+  readonly nodeKind = "favouritesSection" as const;
+
+  constructor(count: number) {
+    super("Favourites", vscode.TreeItemCollapsibleState.Expanded);
+    this.description = `${count}`;
+    this.contextValue = "favouritesSection";
+    this.iconPath = new vscode.ThemeIcon("star-full");
+  }
+}
+
+export class UserProjectGroupNode extends vscode.TreeItem {
+  readonly nodeKind = "userProjectGroup" as const;
+
+  constructor(
+    readonly group: UserProjectGroup,
+    projectCount: number,
+  ) {
+    super(group.name, vscode.TreeItemCollapsibleState.Expanded);
+    this.id = `userProjectGroup:${group.id}`;
+    this.description =
+      projectCount === 0 ? "empty" : `${projectCount} project(s)`;
+    this.contextValue =
+      projectCount === 0 ? "userProjectGroupEmpty" : "userProjectGroup";
+    this.iconPath = new vscode.ThemeIcon("folder-library");
+  }
+}
 
 export class ProjectNode extends vscode.TreeItem {
   readonly nodeKind = "project" as const;
@@ -269,6 +408,7 @@ export class ProjectNode extends vscode.TreeItem {
     readonly project: CreatedProject,
     exists: boolean,
     readonly kinds: ProjectKinds = { git: false, appwrite: false },
+    favourite = false,
   ) {
     super(project.name, vscode.TreeItemCollapsibleState.None);
     this.projectPath = project.path;
@@ -282,8 +422,12 @@ export class ProjectNode extends vscode.TreeItem {
           .join(" · ")
       : "folder missing";
     this.tooltip = project.path;
-    this.contextValue = "createdProject";
-    this.iconPath = new vscode.ThemeIcon(exists ? "folder" : "warning");
+    this.contextValue = favourite
+      ? "createdProjectFavourite"
+      : "createdProject";
+    this.iconPath = new vscode.ThemeIcon(
+      favourite ? "star-full" : exists ? "folder" : "warning",
+    );
     this.command = {
       command: "projectCreator.openProjectDetails",
       title: "Project details",
@@ -333,6 +477,79 @@ export class ResourceNode extends vscode.TreeItem {
   }
 }
 
+export class ProjectTreeDragAndDrop implements vscode.TreeDragAndDropController<SidebarNode> {
+  readonly dragMimeTypes = [PROJECT_TREE_MIME];
+  readonly dropMimeTypes = [PROJECT_TREE_MIME];
+
+  constructor(
+    private readonly store: CreatedProjectStore,
+    private readonly refresh: () => void,
+  ) {}
+
+  handleDrag(
+    source: readonly SidebarNode[],
+    dataTransfer: vscode.DataTransfer,
+  ): void {
+    const paths = source
+      .filter((node): node is ProjectNode => node instanceof ProjectNode)
+      .map((node) => node.projectPath);
+    if (paths.length === 0) {
+      return;
+    }
+    dataTransfer.set(
+      PROJECT_TREE_MIME,
+      new vscode.DataTransferItem(JSON.stringify(paths)),
+    );
+  }
+
+  async handleDrop(
+    target: SidebarNode | undefined,
+    dataTransfer: vscode.DataTransfer,
+  ): Promise<void> {
+    const item = dataTransfer.get(PROJECT_TREE_MIME);
+    if (!item) {
+      return;
+    }
+    const raw = await item.asString();
+    let paths: string[] = [];
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(parsed)) {
+        paths = parsed.filter((p): p is string => typeof p === "string");
+      }
+    } catch {
+      return;
+    }
+    if (paths.length === 0) {
+      return;
+    }
+    if (target instanceof FavouritesSectionNode) {
+      for (const projectPath of paths) {
+        await this.store.setFavourite(projectPath, true);
+      }
+      this.refresh();
+      return;
+    }
+    if (target instanceof UserProjectGroupNode) {
+      for (const projectPath of paths) {
+        await this.store.setProjectUserGroup(projectPath, target.group.id);
+      }
+      this.refresh();
+      return;
+    }
+    if (target === undefined) {
+      for (const projectPath of paths) {
+        await this.store.setProjectUserGroup(projectPath, null);
+      }
+      this.refresh();
+    }
+  }
+
+  dispose(): void {
+    // Nothing to clean up; required by the tree view drag-and-drop contract.
+  }
+}
+
 export class CreatedProjectsTree
   implements vscode.TreeDataProvider<SidebarNode>, vscode.Disposable
 {
@@ -360,7 +577,10 @@ export class CreatedProjectsTree
     return element;
   }
 
-  async getChildren(): Promise<SidebarNode[]> {
+  async getChildren(element?: SidebarNode): Promise<SidebarNode[]> {
+    if (element instanceof ProjectNode) {
+      return [];
+    }
     const projects = this.store.sorted();
     void vscode.commands.executeCommand(
       "setContext",
@@ -369,22 +589,116 @@ export class CreatedProjectsTree
     );
     const filter = this.store.getFilter();
     const nonAppwrite = new Set(this.store.nonAppwrite());
-    const nodes = await Promise.all(
-      projects.map(async (project) => {
-        const exists = await pathExists(project.path);
-        const kinds = exists
-          ? await detectProjectKinds(project.path)
-          : { git: false, appwrite: false };
-        return new ProjectNode(
-          project,
-          exists,
-          nonAppwrite.has(project.path) ? { ...kinds, appwrite: false } : kinds,
-        );
-      }),
+    const favourites = new Set(this.store.favourites());
+    const assignments = this.store.groupAssignments();
+    const groups = this.store.listUserProjectGroups();
+    const projectByPath = new Map(projects.map((p) => [p.path, p]));
+    const orderedPaths = projects.map((p) => p.path);
+
+    const makeNode = async (
+      projectPath: string,
+      favourite: boolean,
+    ): Promise<ProjectNode | undefined> => {
+      const project = projectByPath.get(projectPath);
+      if (!project) {
+        return undefined;
+      }
+      const exists = await pathExists(project.path);
+      const kinds = exists
+        ? await detectProjectKinds(project.path)
+        : { git: false, appwrite: false };
+      const resolved = nonAppwrite.has(project.path)
+        ? { ...kinds, appwrite: false }
+        : kinds;
+      if (!matchesFilter(resolved, filter)) {
+        return undefined;
+      }
+      return new ProjectNode(project, exists, resolved, favourite);
+    };
+
+    if (element instanceof FavouritesSectionNode) {
+      const plan = planSidebarSections(
+        groups,
+        orderedPaths,
+        favourites,
+        assignments,
+      );
+      const nodes = await Promise.all(
+        plan.pathsInFavourites.map((path) => makeNode(path, true)),
+      );
+      return nodes.filter((node): node is ProjectNode => node !== undefined);
+    }
+
+    if (element instanceof UserProjectGroupNode) {
+      const plan = planSidebarSections(
+        groups,
+        orderedPaths,
+        favourites,
+        assignments,
+      );
+      const nodes = await Promise.all(
+        plan
+          .pathsInGroup(element.group.id)
+          .map((path) => makeNode(path, false)),
+      );
+      return nodes.filter((node): node is ProjectNode => node !== undefined);
+    }
+
+    if (element !== undefined) {
+      return [];
+    }
+
+    const allNodes = await Promise.all(
+      projects.map(async (project) => makeNode(project.path, false)),
     );
-    const shown = nodes.filter((node) => matchesFilter(node.kinds, filter));
-    this.onSummary({ shown: shown.length, total: nodes.length, filter });
-    return shown;
+    const visible = allNodes.filter(
+      (node): node is ProjectNode => node !== undefined,
+    );
+    this.onSummary({
+      shown: visible.length,
+      total: projects.length,
+      filter,
+    });
+
+    const plan = planSidebarSections(
+      groups,
+      orderedPaths,
+      favourites,
+      assignments,
+    );
+    const roots: SidebarNode[] = [];
+    if (plan.pathsInFavourites.some((path) => projectByPath.has(path))) {
+      const favCount = (
+        await Promise.all(
+          plan.pathsInFavourites.map((path) => makeNode(path, true)),
+        )
+      ).filter((node) => node !== undefined).length;
+      if (favCount > 0) {
+        roots.push(new FavouritesSectionNode(favCount));
+      }
+    }
+    for (const section of plan.sections) {
+      if (section.kind !== "group") {
+        continue;
+      }
+      const count = (
+        await Promise.all(
+          plan
+            .pathsInGroup(section.group.id)
+            .map((path) => makeNode(path, false)),
+        )
+      ).filter((node) => node !== undefined).length;
+      roots.push(new UserProjectGroupNode(section.group, count));
+    }
+    const ungroupedNodes = await Promise.all(
+      plan.ungroupedPaths.map((path) => makeNode(path, false)),
+    );
+    for (const node of ungroupedNodes) {
+      if (node) {
+        roots.push(node);
+      }
+    }
+    return roots;
   }
 }
 

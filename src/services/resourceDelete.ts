@@ -3,6 +3,7 @@ import path from "node:path";
 import { runCommand } from "./cliEnv.js";
 import { pathExists } from "./fsUtil.js";
 import { removeResourceFromConfig } from "../sidebar/projectConfig.js";
+import { appwriteDirectory } from "./appwriteRoot.js";
 
 export type DeleteScope = "local" | "remote" | "both";
 export type ResourceGroup = "sites" | "functions";
@@ -22,13 +23,14 @@ export async function deleteResource(options: DeleteResourceOptions): Promise<st
   }
   const kind = group === "sites" ? "site" : "function";
   const done: string[] = [];
+  const configRoot = await appwriteDirectory(projectPath);
   if (scope === "remote" || scope === "both") {
-    await runCommand("appwrite", [group, "delete", `--${kind}-id`, id, "--force"], { cwd: projectPath, timeoutMs: 180_000 });
+    await runCommand("appwrite", [group, "delete", `--${kind}-id`, id, "--force"], { cwd: configRoot, timeoutMs: 180_000 });
     done.push("Appwrite");
   }
   if (scope === "local" || scope === "both") {
     const configuredPath = await removeResourceFromConfig(projectPath, group, id);
-    const folder = resourceFolder(projectPath, configuredPath || `${group}/${id}`);
+    const folder = resourceFolder(configRoot, configuredPath || `${group}/${id}`);
     if (folder && (await pathExists(folder))) {
       await rm(folder, { recursive: true, force: true });
     }

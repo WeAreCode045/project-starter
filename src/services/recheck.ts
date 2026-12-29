@@ -5,6 +5,8 @@ import { loadAppwriteSnapshot } from "./appwriteService.js";
 import { runCommand } from "./cliEnv.js";
 import { formatCommandError } from "./errors.js";
 import { githubSlug } from "./gitService.js";
+import { appwriteDirectory } from "./appwriteRoot.js";
+import { gitRepositoryDirectory } from "./gitRoot.js";
 
 export interface RecheckResult {
   /** The values that were missing and are known now. */
@@ -29,13 +31,15 @@ function sameEndpoint(left: string, right: string): boolean {
  * A linked Appwrite project or GitHub repository that no longer exists is set back to empty, so a new one can be linked or created.
  */
 export async function recheckProject(projectPath: string, signal?: AbortSignal): Promise<RecheckResult> {
-  const configPath = path.join(projectPath, "appwrite.config.json");
+  const configRoot = await appwriteDirectory(projectPath);
+  const configPath = path.join(configRoot, "appwrite.config.json");
   const config = JSON.parse(await readFile(configPath, "utf8").catch(() => "{}")) as Record<string, unknown>;
   const read = (key: string): string => (typeof config[key] === "string" ? (config[key] as string) : "");
   const result: RecheckResult = { filled: [], cleared: [], endpoint: read("endpoint"), organizationId: read("organizationId"), projectName: read("projectName"), projectId: read("projectId"), message: "" };
   const notes: string[] = [];
 
-  if (await clearMissingRepository(projectPath, signal)) {
+  const gitCwd = (await gitRepositoryDirectory(projectPath)) || projectPath;
+  if (await clearMissingRepository(gitCwd, signal)) {
     result.cleared.push("Git repository");
   }
 

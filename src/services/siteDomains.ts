@@ -1,6 +1,7 @@
 import { runCommand } from "./cliEnv.js";
 
 import { asRecord, extractJson, readString } from "./jsonOutput.js";
+import { appwriteDirectory } from "./appwriteRoot.js";
 
 export interface SiteDomain {
   /** The rule behind the domain. */
@@ -14,7 +15,8 @@ export interface SiteDomain {
 
 /** The domains of a site: its own Appwrite domain and the custom domains. The URL Appwrite makes for every deployment, branch and commit is left out. */
 export async function listSiteDomains(projectPath: string, siteId: string, signal?: AbortSignal): Promise<SiteDomain[]> {
-  const result = await runCommand("appwrite", ["proxy", "list-rules", "--filter", `deploymentResourceId=${siteId}`, "--filter", "trigger!=deployment", "--limit", "100", "--json"], { cwd: projectPath, signal });
+  const cwd = await appwriteDirectory(projectPath);
+  const result = await runCommand("appwrite", ["proxy", "list-rules", "--filter", `deploymentResourceId=${siteId}`, "--filter", "trigger!=deployment", "--limit", "100", "--json"], { cwd, signal });
   const parsed = extractJson(result.stdout);
   const payload = asRecord(parsed);
   const rules = Array.isArray(parsed) ? parsed : Array.isArray(payload?.rules) ? payload.rules : [];
@@ -38,7 +40,8 @@ export function normalizeDomain(value: string): string {
 
 /** Adds a custom domain to a site. The domain still has to be verified through DNS. */
 export async function addSiteDomain(projectPath: string, siteId: string, domain: string, signal?: AbortSignal): Promise<void> {
-  await runCommand("appwrite", ["proxy", "create-site-rule", "--domain", normalizeDomain(domain), "--site-id", siteId, "--force"], { cwd: projectPath, signal });
+  const cwd = await appwriteDirectory(projectPath);
+  await runCommand("appwrite", ["proxy", "create-site-rule", "--domain", normalizeDomain(domain), "--site-id", siteId, "--force"], { cwd, signal });
 }
 
 /** Removes a custom domain of a site. It must be a rule of that site. */
@@ -47,5 +50,6 @@ export async function removeSiteDomain(projectPath: string, siteId: string, rule
   if (!rule || rule.trigger === "deployment") {
     throw new Error("This domain cannot be removed here.");
   }
-  await runCommand("appwrite", ["proxy", "delete-rule", "--rule-id", ruleId, "--force"], { cwd: projectPath, signal });
+  const cwd = await appwriteDirectory(projectPath);
+  await runCommand("appwrite", ["proxy", "delete-rule", "--rule-id", ruleId, "--force"], { cwd, signal });
 }

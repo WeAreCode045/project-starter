@@ -37,6 +37,10 @@ export class ProjectWizardPanel implements WizardHost {
       projectPath: string,
       folder: string,
     ) => Promise<void>,
+    private readonly onAppwriteFolder: (
+      projectPath: string,
+      folder: string,
+    ) => Promise<void>,
     private preset: WizardPreset | undefined,
   ) {
     this.accounts = new AccountStore(context);
@@ -79,6 +83,7 @@ export class ProjectWizardPanel implements WizardHost {
     }) => Promise<void>,
     preset?: WizardPreset,
     onGitFolder?: (projectPath: string, folder: string) => Promise<void>,
+    onAppwriteFolder?: (projectPath: string, folder: string) => Promise<void>,
   ): void {
     if (ProjectWizardPanel.current) {
       ProjectWizardPanel.current.preset = preset;
@@ -97,6 +102,7 @@ export class ProjectWizardPanel implements WizardHost {
       output,
       onCreated,
       onGitFolder ?? (async () => undefined),
+      onAppwriteFolder ?? (async () => undefined),
       preset,
     );
   }
@@ -117,6 +123,13 @@ export class ProjectWizardPanel implements WizardHost {
 
   async rememberGitFolder(projectPath: string, folder: string): Promise<void> {
     await this.onGitFolder(projectPath, folder);
+  }
+
+  async rememberAppwriteFolder(
+    projectPath: string,
+    folder: string,
+  ): Promise<void> {
+    await this.onAppwriteFolder(projectPath, folder);
   }
 
   post(message: HostToWebview): void {

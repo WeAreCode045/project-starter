@@ -5,6 +5,7 @@ import { serializeConfig } from "./appwriteConfig.js";
 import { readLocalConfig } from "./alignRemote.js";
 import { runCommand } from "./cliEnv.js";
 import { asRecord, extractJson, readString } from "./jsonOutput.js";
+import { appwriteDirectory } from "./appwriteRoot.js";
 
 type Group = "sites" | "functions";
 type Rec = Record<string, unknown>;
@@ -14,8 +15,9 @@ const text = (value: unknown): string => (typeof value === "string" ? value : ""
 
 /** Pushes the local settings and code of one site or function to Appwrite and starts a deployment. */
 export async function pushResource(projectPath: string, group: Group, id: string, signal?: AbortSignal): Promise<void> {
+  const configRoot = await appwriteDirectory(projectPath);
   const kind = group === "sites" ? "site" : "function";
-  await runCommand("appwrite", ["push", kind, `--${kind}-id`, id, "--force", "--no-logs", "-A"], { cwd: projectPath, timeoutMs: 600_000, signal });
+  await runCommand("appwrite", ["push", kind, `--${kind}-id`, id, "--force", "--no-logs", "-A"], { cwd: configRoot, timeoutMs: 600_000, signal });
 }
 
 /**
@@ -24,6 +26,7 @@ export async function pushResource(projectPath: string, group: Group, id: string
  * folder and only the chosen resource is copied over; files that only exist locally are kept.
  */
 export async function pullResource(projectPath: string, group: Group, id: string, options: { code: boolean } = { code: true }, signal?: AbortSignal): Promise<void> {
+  const configRoot = await appwriteDirectory(projectPath);
   const kind = group === "sites" ? "site" : "function";
   const local = await readLocalConfig(projectPath);
   const own = list(local, group).find((item) => text(item.$id) === id);
@@ -41,8 +44,8 @@ export async function pullResource(projectPath: string, group: Group, id: string
       throw new Error(`${id} was not found in Appwrite.`);
     }
     const source = path.resolve(directory, text(remote.path));
-    const target = path.resolve(projectPath, text(own?.path) || text(remote.path));
-    if (path.relative(projectPath, target).startsWith("..") || path.relative(directory, source).startsWith("..")) {
+    const target = path.resolve(configRoot, text(own?.path) || text(remote.path));
+    if (path.relative(configRoot, target).startsWith("..") || path.relative(directory, source).startsWith("..")) {
       throw new Error("The folder is outside the project.");
     }
     if (options.code) {
@@ -62,7 +65,7 @@ export async function pullResource(projectPath: string, group: Group, id: string
       // Not in the project yet: it is added to the config with the folder the CLI chose.
       local[group] = [...list(local, group), remote];
     }
-    await writeFile(path.join(projectPath, "appwrite.config.json"), serializeConfig(local), "utf8");
+    await writeFile(path.join(configRoot, "appwrite.config.json"), serializeConfig(local), "utf8");
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -70,7 +73,8 @@ export async function pullResource(projectPath: string, group: Group, id: string
 
 /** The sites or functions that exist in Appwrite, as id and name. */
 export async function listRemoteResources(projectPath: string, group: Group, signal?: AbortSignal): Promise<Array<{ id: string; name: string }>> {
-  const result = await runCommand("appwrite", [group, "list", "--limit", "100", "--json"], { cwd: projectPath, signal });
+  const configRoot = await appwriteDirectory(projectPath);
+  const result = await runCommand("appwrite", [group, "list", "--limit", "100", "--json"], { cwd: configRoot, signal });
   const parsed = extractJson(result.stdout);
   const payload = asRecord(parsed);
   const items = Array.isArray(parsed) ? parsed : Array.isArray(payload?.[group]) ? payload[group] as unknown[] : [];

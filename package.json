@@ -2,7 +2,7 @@
   "name": "project-starter",
   "displayName": "Project Starter: for Appwrite & Github Projects",
   "description": "A project starter to quickly create, connect, or manage projects. Create or connect Appwrite projects, sites, and functions. Load Appwrite and GitHub setups from catalog templates and GitHub repositories, without the use of annoying terminal commands.",
-  "version": "3.6.0",
+  "version": "3.7.0",
   "publisher": "code045",
   "license": "MIT",
   "icon": "images/icon.png",
@@ -138,6 +138,36 @@
         "title": "Add function",
         "category": "Project Starter",
         "icon": "$(symbol-method)"
+      },
+      {
+        "command": "projectCreator.createUserProjectGroup",
+        "title": "New project group",
+        "category": "Project Starter",
+        "icon": "$(new-folder)"
+      },
+      {
+        "command": "projectCreator.deleteUserProjectGroup",
+        "title": "Delete group",
+        "category": "Project Starter",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "projectCreator.toggleFavouriteProject",
+        "title": "Add to favourites",
+        "category": "Project Starter",
+        "icon": "$(star-empty)"
+      },
+      {
+        "command": "projectCreator.unfavouriteProject",
+        "title": "Remove from favourites",
+        "category": "Project Starter",
+        "icon": "$(star-full)"
+      },
+      {
+        "command": "projectCreator.setProjectUserGroup",
+        "title": "Move to group…",
+        "category": "Project Starter",
+        "icon": "$(folder-library)"
       }
     ],
     "configuration": {
@@ -238,6 +268,11 @@
           "command": "projectCreator.refreshProjects",
           "when": "view == projectCreator.projects",
           "group": "navigation@6"
+        },
+        {
+          "command": "projectCreator.createUserProjectGroup",
+          "when": "view == projectCreator.projects",
+          "group": "navigation@7"
         }
       ],
       "projectCreator.filterMenu": [
@@ -311,6 +346,36 @@
         {
           "command": "projectCreator.removeProject",
           "when": "view == projectCreator.projects && viewItem == createdProject",
+          "group": "navigation"
+        },
+        {
+          "command": "projectCreator.toggleFavouriteProject",
+          "when": "view == projectCreator.projects && viewItem == createdProject",
+          "group": "1_favourite@1"
+        },
+        {
+          "command": "projectCreator.unfavouriteProject",
+          "when": "view == projectCreator.projects && viewItem == createdProjectFavourite",
+          "group": "1_favourite@1"
+        },
+        {
+          "command": "projectCreator.setProjectUserGroup",
+          "when": "view == projectCreator.projects && viewItem == createdProject",
+          "group": "2_group@1"
+        },
+        {
+          "command": "projectCreator.setProjectUserGroup",
+          "when": "view == projectCreator.projects && viewItem == createdProjectFavourite",
+          "group": "2_group@1"
+        },
+        {
+          "command": "projectCreator.deleteUserProjectGroup",
+          "when": "view == projectCreator.projects && viewItem == userProjectGroupEmpty",
+          "group": "inline"
+        },
+        {
+          "command": "projectCreator.deleteUserProjectGroup",
+          "when": "view == projectCreator.projects && viewItem == userProjectGroupEmpty",
           "group": "navigation"
         }
       ]

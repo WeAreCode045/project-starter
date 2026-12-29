@@ -25,7 +25,14 @@ import { formatCommandError } from "../services/errors.js";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { assertGitRepository } from "../services/gitRoot.js";
-import { findProjects, scanProjectFolder } from "../services/projectScan.js";
+import {
+  scanProjectFolder,
+  scanAppwriteConfig,
+} from "../services/projectScan.js";
+import {
+  appwriteDirectory,
+  discoverAppwriteLocalFolder,
+} from "../services/appwriteRoot.js";
 import {
   appwriteLocalFolderFromPick,
   gitFolderFromPick,
@@ -120,16 +127,18 @@ let rememberCreatedProject:
 let saveProjectGitFolder:
   | ((projectPath: string, folder: string) => Promise<void>)
   | undefined;
+let saveProjectAppwriteFolder:
+  | ((projectPath: string, folder: string) => Promise<void>)
+  | undefined;
 
 async function registerLinkedAppwriteProject(
   parentPath: string,
-  appwritePath: string,
   project: Omit<RememberedProject, "path">,
 ): Promise<void> {
-  if (appwritePath === parentPath || !rememberCreatedProject) {
+  if (!rememberCreatedProject) {
     return;
   }
-  await rememberCreatedProject({ ...project, path: appwritePath });
+  await rememberCreatedProject({ ...project, path: parentPath });
 }
 
 export class DetailsPanel {
@@ -168,6 +177,7 @@ export class DetailsPanel {
     onChanged: () => void,
     rememberProject?: (project: RememberedProject) => Promise<void>,
     saveGitFolder?: (projectPath: string, folder: string) => Promise<void>,
+    saveAppwriteFolder?: (projectPath: string, folder: string) => Promise<void>,
   ): Promise<void> {
     if (!DetailsPanel.current) {
       const panel = SharedTab.open("Project details");
@@ -179,6 +189,7 @@ export class DetailsPanel {
     DetailsPanel.current.onChanged = onChanged;
     rememberCreatedProject = rememberProject;
     saveProjectGitFolder = saveGitFolder;
+    saveProjectAppwriteFolder = saveAppwriteFolder;
     await DetailsPanel.current.open(view);
   }
 
@@ -493,8 +504,9 @@ export class DetailsPanel {
         if (!site?.path) {
           throw new Error("This site has no folder in appwrite.config.json.");
         }
+        const configRoot = await appwriteDirectory(view.projectPath);
         const files = await setNoindex(
-          path.join(view.projectPath, site.path),
+          path.join(configRoot, site.path),
           site.outputDirectory,
           request.on,
         );
@@ -1157,16 +1169,26 @@ export class DetailsPanel {
   /** Looks in the project folder for an appwrite.config.json and a Git repository, and shows what was found. */
   private async scanFolder(projectPath: string): Promise<void> {
     const scan = await scanProjectFolder(projectPath);
+    const discovered = await discoverAppwriteLocalFolder(projectPath);
+    if (discovered !== "." && saveProjectAppwriteFolder) {
+      await saveProjectAppwriteFolder(projectPath, discovered);
+    }
+    const appwriteDir = await appwriteDirectory(projectPath);
+    const appwrite = await scanAppwriteConfig(appwriteDir);
     const found: string[] = [];
-    if (scan.appwrite.error) {
+    if (appwrite.error) {
       void vscode.window.showWarningMessage(
-        `appwrite.config.json could not be used: ${scan.appwrite.error}`,
+        `appwrite.config.json could not be used: ${appwrite.error}`,
       );
-    } else if (scan.appwrite.found) {
+    } else if (appwrite.found) {
+      const where =
+        appwriteDir !== projectPath
+          ? ` in ${path.relative(projectPath, appwriteDir) || "."}`
+          : "";
       found.push(
-        scan.appwrite.projectId
-          ? `an Appwrite project (${scan.appwrite.projectId})`
-          : "an appwrite.config.json without a project ID",
+        appwrite.projectId
+          ? `an Appwrite project (${appwrite.projectId})${where}`
+          : `an appwrite.config.json without a project ID${where}`,
       );
     }
     if (scan.git.found) {
@@ -1174,23 +1196,6 @@ export class DetailsPanel {
         scan.git.remote
           ? `a Git repository (${scan.git.remote})`
           : "a Git repository without a remote",
-      );
-    }
-    const nested = (await findProjects(projectPath)).filter(
-      (item) =>
-        item.path !== projectPath &&
-        item.appwrite.found &&
-        !item.appwrite.error,
-    );
-    for (const item of nested) {
-      await registerLinkedAppwriteProject(projectPath, item.path, {
-        name: item.name,
-        projectId: item.appwrite.projectId,
-        endpoint: item.appwrite.endpoint,
-        organizationId: item.appwrite.organizationId,
-      });
-      found.push(
-        `a nested Appwrite project in ${path.relative(projectPath, item.path) || "."} (${item.appwrite.projectId || "no project ID"})`,
       );
     }
     void vscode.window.showInformationMessage(
@@ -1220,10 +1225,11 @@ export class DetailsPanel {
               (item) => item.id === view.id,
             )
           : undefined;
+      const configRoot = await appwriteDirectory(view.projectPath);
       const directory = resource?.path
-        ? path.join(view.projectPath, resource.path)
+        ? path.join(configRoot, resource.path)
         : view.kind === "project"
-          ? view.projectPath
+          ? configRoot
           : "";
       const remote = await listRemoteVariables(scope, view.projectPath);
       const local: Record<string, Record<string, string>> = {};
@@ -1295,9 +1301,10 @@ export class DetailsPanel {
       if (view.kind === "resource" && !resource?.path) {
         throw new Error("This resource has no folder in appwrite.config.json.");
       }
+      const configRoot = await appwriteDirectory(view.projectPath);
       const directory = resource
-        ? path.join(view.projectPath, resource.path)
-        : view.projectPath;
+        ? path.join(configRoot, resource.path)
+        : configRoot;
       const file = path.join(directory, fileName);
       const target =
         scope.kind === "project"
@@ -1484,7 +1491,10 @@ async function handle(mode: DetailsMode, message: unknown): Promise<void> {
         `${JSON.stringify(config, null, 4)}\n`,
         "utf8",
       );
-      await registerLinkedAppwriteProject(mode.projectPath, appwritePath, {
+      if (saveProjectAppwriteFolder) {
+        await saveProjectAppwriteFolder(mode.projectPath, localFolder);
+      }
+      await registerLinkedAppwriteProject(mode.projectPath, {
         name: project.name,
         projectId: project.id,
         endpoint: project.endpoint,
@@ -1503,7 +1513,10 @@ async function handle(mode: DetailsMode, message: unknown): Promise<void> {
       endpoint: created.endpoint,
       organizationId: created.organizationId,
     });
-    await registerLinkedAppwriteProject(mode.projectPath, appwritePath, {
+    if (saveProjectAppwriteFolder) {
+      await saveProjectAppwriteFolder(mode.projectPath, localFolder);
+    }
+    await registerLinkedAppwriteProject(mode.projectPath, {
       name: created.projectName,
       projectId: created.projectId,
       endpoint: created.endpoint,

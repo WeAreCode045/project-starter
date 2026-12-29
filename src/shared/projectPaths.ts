@@ -14,7 +14,7 @@ function pathMeta(basePath: string): {
   const parts = normalized
     .split("/")
     .filter((part) => part.length > 0 && part !== drive);
-  return { parts, drive, absolute };
+  return drive ? { parts, drive, absolute } : { parts, absolute };
 }
 
 function joinParts(

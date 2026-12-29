@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { runCommand } from "./cliEnv.js";
 import { pathExists } from "./fsUtil.js";
+import { appwriteDirectory } from "./appwriteRoot.js";
 
 const PULLS = [
   ["pull", "table", "--all", "--force"],
@@ -11,7 +12,8 @@ const PULLS = [
   ["pull", "function", "--all", "--force", "--no-code"],
 ] as const;
 
-export async function readLocalConfig(projectPath: string): Promise<Record<string, unknown>> {
+export async function readLocalConfig(listedProjectPath: string): Promise<Record<string, unknown>> {
+  const projectPath = await appwriteDirectory(listedProjectPath);
   const configPath = path.join(projectPath, "appwrite.config.json");
   if (!(await pathExists(configPath))) {
     throw new Error("appwrite.config.json is missing.");

@@ -9,6 +9,7 @@ import {
   type AlignDiff,
   type AlignKind,
 } from "./alignDiff.js";
+import { appwriteDirectory } from "./appwriteRoot.js";
 
 const SCHEMA: AlignKind[] = ["database", "table", "column", "index"];
 
@@ -21,6 +22,7 @@ export async function executeAlign(
   /** Differences that were not chosen: they must not be pushed along when a table or bucket is pushed. */
   unchosen: readonly AlignDiff[] = [],
 ): Promise<void> {
+  const configRoot = await appwriteDirectory(projectPath);
   for (const diff of diffs) {
     const choice = choices[diff.id];
     if (choice !== "config" && choice !== "appwrite") {
@@ -31,8 +33,8 @@ export async function executeAlign(
     }
   }
   const desired = applyConfigChoices(local, remote, diffs, choices);
-  await applyRemote(projectPath, pushView(desired, remote, unchosen), remote, diffs, choices);
-  await writeFile(path.join(projectPath, "appwrite.config.json"), serializeConfig(desired), "utf8");
+  await applyRemote(configRoot, pushView(desired, remote, unchosen), remote, diffs, choices);
+  await writeFile(path.join(configRoot, "appwrite.config.json"), serializeConfig(desired), "utf8");
 }
 
 /** The config that is pushed: the desired one, with every unchosen difference kept at its Appwrite value. */

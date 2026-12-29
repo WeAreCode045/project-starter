@@ -50,7 +50,7 @@ export async function createProject(options: CreateProjectOptions): Promise<Crea
   const appwritePath = request.appwrite.mode === "skip"
     ? projectPath
     : resolveAppwriteLocalDirectory(projectPath, appwriteLocalFolder(request.appwrite));
-  const listedPath = request.appwrite.mode === "skip" ? projectPath : appwritePath;
+  const listedPath = projectPath;
   let directoryCreated = false;
   let directoryReused = false;
   let appwriteCreated = false;

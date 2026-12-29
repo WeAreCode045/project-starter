@@ -18,8 +18,8 @@ export async function detectKinds(folder: string): Promise<{ git: boolean; appwr
 
 /**
  * Finds every folder below `root` (and `root` itself) that is a project: it holds a Git repository
- * or an appwrite.config.json. Inside a Git project, nested Appwrite configs are still found; nested
- * Git repositories are not.
+ * or an appwrite.config.json. Nested Git repositories are not listed separately; nested Appwrite
+ * configs inside a Git project stay part of that project (use a local Appwrite folder in details).
  */
 export async function findProjects(root: string): Promise<ProjectScan[]> {
   const found: string[] = [];
@@ -42,33 +42,6 @@ export async function findProjects(root: string): Promise<ProjectScan[]> {
       .map((entry) => path.join(folder, entry.name));
   };
 
-  const searchNestedAppwrite = async (folder: string, depth: number): Promise<void> => {
-    if (found.length >= MAX_FOUND || depth > MAX_SCAN_DEPTH) {
-      return;
-    }
-    const kinds = await detectKinds(folder);
-    if (kinds.git) {
-      return;
-    }
-    if (kinds.appwrite) {
-      add(folder);
-      await searchNestedAppwriteUnder(folder, depth);
-      return;
-    }
-    for (const child of await listChildDirectories(folder)) {
-      await searchNestedAppwrite(child, depth + 1);
-    }
-  };
-
-  const searchNestedAppwriteUnder = async (folder: string, depth: number): Promise<void> => {
-    if (found.length >= MAX_FOUND || depth >= MAX_SCAN_DEPTH) {
-      return;
-    }
-    for (const child of await listChildDirectories(folder)) {
-      await searchNestedAppwrite(child, depth + 1);
-    }
-  };
-
   const visit = async (folder: string, depth: number): Promise<void> => {
     if (found.length >= MAX_FOUND || depth > MAX_SCAN_DEPTH) {
       return;
@@ -76,11 +49,6 @@ export async function findProjects(root: string): Promise<ProjectScan[]> {
     const kinds = await detectKinds(folder);
     if (kinds.git || kinds.appwrite) {
       add(folder);
-      if (kinds.git) {
-        await searchNestedAppwriteUnder(folder, depth);
-      } else {
-        await searchNestedAppwriteUnder(folder, depth);
-      }
       return;
     }
     for (const child of await listChildDirectories(folder)) {
@@ -153,6 +121,12 @@ async function readBranch(gitDirectory: string): Promise<string> {
   } catch {
     return "";
   }
+}
+
+export async function scanAppwriteConfig(
+  folder: string,
+): Promise<ProjectScan["appwrite"]> {
+  return scanAppwrite(folder);
 }
 
 async function scanAppwrite(folder: string): Promise<ProjectScan["appwrite"]> {

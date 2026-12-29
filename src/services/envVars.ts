@@ -194,10 +194,12 @@ function scopeArgs(scope: EnvScope): { base: string[]; idFlag: string[] } {
 }
 
 export async function listRemoteVariables(scope: EnvScope, projectPath: string, signal?: AbortSignal): Promise<RemoteVariable[]> {
+  const { appwriteDirectory } = await import("./appwriteRoot.js");
+  const cwd = await appwriteDirectory(projectPath);
   const { base, idFlag } = scopeArgs(scope);
   const variables: RemoteVariable[] = [];
   for (let offset = 0; ; offset += PAGE_SIZE) {
-    const result = await runCommand("appwrite", [...base, "list-variables", ...idFlag, "--limit", String(PAGE_SIZE), "--offset", String(offset), "--json"], { cwd: projectPath, signal });
+    const result = await runCommand("appwrite", [...base, "list-variables", ...idFlag, "--limit", String(PAGE_SIZE), "--offset", String(offset), "--json"], { cwd, signal });
     const record = asRecord(extractJson(result.stdout));
     const rows = record && Array.isArray(record.variables) ? record.variables : [];
     for (const row of rows) {
@@ -219,12 +221,14 @@ export async function listRemoteVariables(scope: EnvScope, projectPath: string, 
 }
 
 export async function applyPush(scope: EnvScope, projectPath: string, plan: PushPlan, signal?: AbortSignal): Promise<void> {
+  const { appwriteDirectory } = await import("./appwriteRoot.js");
+  const cwd = await appwriteDirectory(projectPath);
   const { base, idFlag } = scopeArgs(scope);
   for (const item of plan.create) {
-    await runCommand("appwrite", [...base, "create-variable", ...idFlag, `--key=${item.key}`, `--value=${item.value}`], { cwd: projectPath, signal });
+    await runCommand("appwrite", [...base, "create-variable", ...idFlag, `--key=${item.key}`, `--value=${item.value}`], { cwd, signal });
   }
   for (const item of plan.update) {
-    await runCommand("appwrite", [...base, "update-variable", ...idFlag, `--variable-id=${item.id}`, `--key=${item.key}`, `--value=${item.value}`], { cwd: projectPath, signal });
+    await runCommand("appwrite", [...base, "update-variable", ...idFlag, `--variable-id=${item.id}`, `--key=${item.key}`, `--value=${item.value}`], { cwd, signal });
   }
 }
 

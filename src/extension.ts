@@ -14,8 +14,10 @@ import {
   type ProjectSort,
   PROJECTS_VIEW_ID,
   ProjectNode,
+  ProjectTreeDragAndDrop,
   ResourceNode,
   SORT_LABELS,
+  UserProjectGroupNode,
 } from "./sidebar/projectTree.js";
 import { DashboardPanel } from "./dashboard/dashboardPanel.js";
 import { AccountsPanel } from "./webview/accountsPanel.js";
@@ -31,6 +33,10 @@ import {
   setNonAppwriteSource,
 } from "./services/projectFlags.js";
 import { setGitFolderSource } from "./services/gitRoot.js";
+import {
+  appwriteDirectory,
+  setAppwriteFolderSource,
+} from "./services/appwriteRoot.js";
 import {
   setWindowRegistry,
   windowStatus,
@@ -48,6 +54,7 @@ export function activate(context: vscode.ExtensionContext): void {
     store.nonAppwrite().includes(projectPath),
   );
   setGitFolderSource((projectPath) => store.gitFolder(projectPath));
+  setAppwriteFolderSource((projectPath) => store.appwriteFolder(projectPath));
   setAlertPrefsAccess(
     (projectPath) => store.alertPrefs(projectPath),
     (projectPath, prefs) => store.setAlertPrefs(projectPath, prefs),
@@ -65,9 +72,13 @@ export function activate(context: vscode.ExtensionContext): void {
     void store.markOpened(here.path);
     void vscode.window.showInformationMessage(`This project: ${here.name}`);
   }
+  const refreshProjects = (): void => projectsTree.refresh();
+  const dragAndDrop = new ProjectTreeDragAndDrop(store, refreshProjects);
   const view = vscode.window.createTreeView(PROJECTS_VIEW_ID, {
     treeDataProvider: projectsTree,
+    dragAndDropController: dragAndDrop,
   });
+  context.subscriptions.push(dragAndDrop);
   context.subscriptions.push(view);
   context.subscriptions.push(
     projectsTree.onDidChangeTreeData(() => DashboardPanel.refresh()),
@@ -142,15 +153,19 @@ export function activate(context: vscode.ExtensionContext): void {
       rememberProject,
       preset,
       (path, folder) => store.setGitFolder(path, folder),
+      (path, folder) => store.setAppwriteFolder(path, folder),
     );
   };
-  const openAdd = (item: unknown, addKind: "site" | "function"): void => {
+  const openAdd = async (
+    item: unknown,
+    addKind: "site" | "function",
+  ): Promise<void> => {
     const projectPath = readProjectPath(item);
     if (!projectPath) {
       return;
     }
     const saved = store.list().find((project) => project.path === projectPath);
-    const linked = readLinkedProject(projectPath);
+    const linked = await readLinkedProject(projectPath);
     openWizard({
       intent: "add",
       addKind,
@@ -252,6 +267,119 @@ export function activate(context: vscode.ExtensionContext): void {
       projectsTree.refresh();
     }),
     vscode.commands.registerCommand(
+      "projectCreator.createUserProjectGroup",
+      async () => {
+        const name = await vscode.window.showInputBox({
+          title: "New project group",
+          prompt: "Name for this group in the Projects sidebar",
+          placeHolder: "Client work",
+          validateInput: (value) =>
+            value.trim().length > 0 ? undefined : "Enter a name",
+        });
+        if (!name) {
+          return;
+        }
+        await store.createUserProjectGroup(name);
+        projectsTree.refresh();
+      },
+    ),
+    vscode.commands.registerCommand(
+      "projectCreator.deleteUserProjectGroup",
+      async (item: unknown) => {
+        const group = readUserProjectGroup(item);
+        if (!group) {
+          return;
+        }
+        const ok = await store.deleteUserProjectGroup(group.id);
+        if (!ok) {
+          void vscode.window.showWarningMessage(
+            `Move all projects out of "${group.name}" before deleting the group.`,
+          );
+          return;
+        }
+        projectsTree.refresh();
+      },
+    ),
+    vscode.commands.registerCommand(
+      "projectCreator.toggleFavouriteProject",
+      async (item: unknown) => {
+        const projectPath = readProjectPath(item);
+        if (projectPath) {
+          await store.setFavourite(projectPath, true);
+          projectsTree.refresh();
+        }
+      },
+    ),
+    vscode.commands.registerCommand(
+      "projectCreator.unfavouriteProject",
+      async (item: unknown) => {
+        const projectPath = readProjectPath(item);
+        if (projectPath) {
+          await store.setFavourite(projectPath, false);
+          projectsTree.refresh();
+        }
+      },
+    ),
+    vscode.commands.registerCommand(
+      "projectCreator.setProjectUserGroup",
+      async (item: unknown) => {
+        const projectPath = readProjectPath(item);
+        if (!projectPath) {
+          return;
+        }
+        const groups = store.listUserProjectGroups();
+        const current = store.projectUserGroupId(projectPath);
+        const picked = await vscode.window.showQuickPick(
+          [
+            {
+              label: "No group",
+              description:
+                current === undefined
+                  ? "current · bottom of the sidebar"
+                  : "Bottom of the sidebar",
+              groupId: null as string | null,
+            },
+            ...groups.map((group) => ({
+              label: group.name,
+              description: group.id === current ? "current" : "",
+              groupId: group.id as string | null,
+            })),
+            {
+              label: "$(add) Create new group…",
+              description: "",
+              groupId: "__create__" as string | null,
+            },
+          ],
+          {
+            title: "Project group",
+            placeHolder: "Where should this project appear?",
+          },
+        );
+        if (!picked) {
+          return;
+        }
+        if (picked.groupId === "__create__") {
+          const name = await vscode.window.showInputBox({
+            title: "New project group",
+            prompt: "Name for this group",
+            validateInput: (value) =>
+              value.trim().length > 0 ? undefined : "Enter a name",
+          });
+          if (!name) {
+            return;
+          }
+          const created = await store.createUserProjectGroup(name);
+          if (!created) {
+            return;
+          }
+          await store.setProjectUserGroup(projectPath, created.id);
+        } else {
+          await store.setProjectUserGroup(projectPath, picked.groupId);
+        }
+        projectsTree.refresh();
+      },
+    ),
+    vscode.commands.registerCommand(
       "projectCreator.openProject",
       async (value: unknown) => {
         const projectPath = readProjectPath(value);
@@ -283,6 +411,7 @@ export function activate(context: vscode.ExtensionContext): void {
             () => projectsTree.refresh(),
             rememberProject,
             (path, folder) => store.setGitFolder(path, folder),
+            (path, folder) => store.setAppwriteFolder(path, folder),
           );
         }
       },
@@ -297,6 +426,7 @@ export function activate(context: vscode.ExtensionContext): void {
             () => projectsTree.refresh(),
             rememberProject,
             (path, folder) => store.setGitFolder(path, folder),
+            (path, folder) => store.setAppwriteFolder(path, folder),
           );
         }
       },
@@ -317,6 +447,7 @@ export function activate(context: vscode.ExtensionContext): void {
           () => projectsTree.refresh(),
           rememberProject,
           (path, folder) => store.setGitFolder(path, folder),
+          (path, folder) => store.setAppwriteFolder(path, folder),
         );
       },
     ),
@@ -412,12 +543,12 @@ export function activate(context: vscode.ExtensionContext): void {
 
 export function deactivate(): void {}
 
-function readLinkedProject(projectPath: string): {
+async function readLinkedProject(projectPath: string): Promise<{
   projectName: string;
   projectId: string;
   endpoint: string;
   organizationId: string;
-} {
+}> {
   const fallback = {
     projectName: path.basename(projectPath),
     projectId: "",
@@ -425,8 +556,9 @@ function readLinkedProject(projectPath: string): {
     organizationId: "",
   };
   try {
+    const configRoot = await appwriteDirectory(projectPath);
     const parsed = JSON.parse(
-      readFileSync(path.join(projectPath, "appwrite.config.json"), "utf8"),
+      readFileSync(path.join(configRoot, "appwrite.config.json"), "utf8"),
     ) as {
       projectName?: unknown;
       projectId?: unknown;
@@ -446,6 +578,27 @@ function readLinkedProject(projectPath: string): {
   } catch {
     return fallback;
   }
+}
+
+function readUserProjectGroup(
+  item: unknown,
+): UserProjectGroupNode["group"] | undefined {
+  if (item instanceof UserProjectGroupNode) {
+    return item.group;
+  }
+  if (
+    item &&
+    typeof item === "object" &&
+    "group" in item &&
+    typeof (item as { group?: { id?: unknown; name?: unknown } }).group?.id ===
+      "string" &&
+    typeof (item as { group?: { id?: unknown; name?: unknown } }).group
+      ?.name === "string"
+  ) {
+    const group = (item as { group: { id: string; name: string } }).group;
+    return group;
+  }
+  return undefined;
 }
 
 function readResourceTarget(

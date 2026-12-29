@@ -35,7 +35,12 @@ import {
   connectionId,
   isCloudEndpoint,
 } from "../services/endpoint.js";
-import { findProjects, scanProjectFolder } from "../services/projectScan.js";
+import { discoverAppwriteLocalFolder } from "../services/appwriteRoot.js";
+import {
+  findProjects,
+  scanAppwriteConfig,
+  scanProjectFolder,
+} from "../services/projectScan.js";
 import {
   clearFolder,
   describeFolder,
@@ -110,6 +115,7 @@ export interface WizardHost extends AccountsHost {
   pickAppwriteLocalFolder(basePath: string): Promise<string | undefined>;
   pickGitRepositoryFolder(basePath: string): Promise<string | undefined>;
   rememberGitFolder(projectPath: string, folder: string): Promise<void>;
+  rememberAppwriteFolder(projectPath: string, folder: string): Promise<void>;
   openProject(projectPath: string): Promise<void>;
   openAccounts(): void;
 }
@@ -668,12 +674,24 @@ async function importProjects(
       });
       return;
     }
+    const localFolder = await discoverAppwriteLocalFolder(scan.path);
+    if (localFolder !== ".") {
+      await host.rememberAppwriteFolder(scan.path, localFolder);
+    }
+    const appwriteDir =
+      localFolder === "."
+        ? scan.path
+        : resolveAppwriteLocalDirectory(scan.path, localFolder);
+    const appwrite =
+      localFolder === "."
+        ? scan.appwrite
+        : await scanAppwriteConfig(appwriteDir);
     await host.rememberCreatedProject({
       name: scan.name,
       path: scan.path,
-      projectId: scan.appwrite.projectId,
-      endpoint: scan.appwrite.endpoint,
-      organizationId: scan.appwrite.organizationId,
+      projectId: appwrite.projectId,
+      endpoint: appwrite.endpoint,
+      organizationId: appwrite.organizationId,
     });
     count += 1;
     last = scan.path;
@@ -867,6 +885,12 @@ async function runCreate(
       await host.rememberGitFolder(
         created.projectPath,
         request.git.repositoryFolder?.trim() || ".",
+      );
+    }
+    if (request.appwrite.mode !== "skip") {
+      await host.rememberAppwriteFolder(
+        created.projectPath,
+        request.appwrite.localFolder?.trim() || ".",
       );
     }
     host.post({

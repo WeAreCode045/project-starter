@@ -1,6 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathExists } from "../services/fsUtil.js";
+import { appwriteDirectory } from "../services/appwriteRoot.js";
 
 export interface ResourceSummary {
   id: string;
@@ -31,22 +32,24 @@ export interface ProjectSettings {
 }
 
 export async function readProjectSettings(projectPath: string, gitRemote = ""): Promise<ProjectSettings> {
-  const config = await readConfig(projectPath);
+  const configRoot = await appwriteDirectory(projectPath);
+  const config = await readConfig(configRoot);
   return {
     projectName: text(config.projectName) || path.basename(projectPath),
     projectId: text(config.projectId),
     endpoint: text(config.endpoint),
     organizationId: text(config.organizationId),
     gitRemote,
-    sites: await resources(projectPath, config.sites),
-    functions: await resources(projectPath, config.functions),
+    sites: await resources(configRoot, config.sites),
+    functions: await resources(configRoot, config.functions),
   };
 }
 
 export async function updateProjectName(projectPath: string, projectName: string): Promise<void> {
-  const config = await readConfig(projectPath);
+  const configRoot = await appwriteDirectory(projectPath);
+  const config = await readConfig(configRoot);
   config.projectName = projectName;
-  await writeConfig(projectPath, config);
+  await writeConfig(configRoot, config);
 }
 
 export async function updateResourceSettings(
@@ -55,7 +58,8 @@ export async function updateResourceSettings(
   id: string,
   fields: { name: string; outputDirectory: string; fallbackFile: string; installCommand: string; buildCommand: string; command: string },
 ): Promise<void> {
-  const config = await readConfig(projectPath);
+  const configRoot = await appwriteDirectory(projectPath);
+  const config = await readConfig(configRoot);
   const list = Array.isArray(config[kind]) ? config[kind] as Array<Record<string, unknown>> : [];
   const resource = list.find((item) => item.$id === id);
   if (!resource) {
@@ -71,17 +75,18 @@ export async function updateResourceSettings(
     resource.commands = fields.command;
   }
   config[kind] = list;
-  await writeConfig(projectPath, config);
+  await writeConfig(configRoot, config);
 }
 
 /** Removes a site or function from appwrite.config.json and returns its configured folder ("" when none). */
 export async function removeResourceFromConfig(projectPath: string, kind: "sites" | "functions", id: string): Promise<string> {
-  const config = await readConfig(projectPath);
+  const configRoot = await appwriteDirectory(projectPath);
+  const config = await readConfig(configRoot);
   const list = Array.isArray(config[kind]) ? config[kind] as Array<Record<string, unknown>> : [];
   const resource = list.find((item) => item.$id === id);
   if (resource) {
     config[kind] = list.filter((item) => item !== resource);
-    await writeConfig(projectPath, config);
+    await writeConfig(configRoot, config);
   }
   return text(resource?.path);
 }
@@ -101,7 +106,8 @@ export async function updateGitSettings(
   if (kind === "functions" && !entrypoint) {
     throw new Error("Enter an entrypoint, for example src/main.js.");
   }
-  const config = await readConfig(projectPath);
+  const configRoot = await appwriteDirectory(projectPath);
+  const config = await readConfig(configRoot);
   const list = Array.isArray(config[kind]) ? config[kind] as Array<Record<string, unknown>> : [];
   const resource = list.find((item) => item.$id === id);
   if (!resource) {
@@ -115,7 +121,7 @@ export async function updateGitSettings(
     resource.entrypoint = entrypoint;
   }
   config[kind] = list;
-  await writeConfig(projectPath, config);
+  await writeConfig(configRoot, config);
 }
 
 async function resources(projectPath: string, value: unknown): Promise<ResourceSummary[]> {
@@ -168,8 +174,8 @@ async function readOrigin(directory: string): Promise<string> {
   }
 }
 
-async function readConfig(projectPath: string): Promise<Record<string, unknown>> {
-  const configPath = path.join(projectPath, "appwrite.config.json");
+async function readConfig(configRoot: string): Promise<Record<string, unknown>> {
+  const configPath = path.join(configRoot, "appwrite.config.json");
   if (!(await pathExists(configPath))) {
     return {};
   }
@@ -177,8 +183,8 @@ async function readConfig(projectPath: string): Promise<Record<string, unknown>>
   return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
 }
 
-async function writeConfig(projectPath: string, config: Record<string, unknown>): Promise<void> {
-  await writeFile(path.join(projectPath, "appwrite.config.json"), `${JSON.stringify(config, null, 4)}\n`, "utf8");
+async function writeConfig(configRoot: string, config: Record<string, unknown>): Promise<void> {
+  await writeFile(path.join(configRoot, "appwrite.config.json"), `${JSON.stringify(config, null, 4)}\n`, "utf8");
 }
 
 function text(value: unknown): string {

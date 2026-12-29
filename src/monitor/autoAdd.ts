@@ -2,7 +2,9 @@ import { watch, type FSWatcher } from "node:fs";
 import path from "node:path";
 import * as vscode from "vscode";
 import { getRootFolder } from "../services/rootFolder.js";
-import { findProjects } from "../services/projectScan.js";
+import { discoverAppwriteLocalFolder } from "../services/appwriteRoot.js";
+import { resolveAppwriteLocalDirectory } from "../shared/projectPaths.js";
+import { findProjects, scanAppwriteConfig } from "../services/projectScan.js";
 import type { CreatedProjectStore } from "../sidebar/projectTree.js";
 
 const DEBOUNCE_MS = 4000;
@@ -21,7 +23,10 @@ export class AutoAdd implements vscode.Disposable {
     private readonly onAdded: () => void,
   ) {
     this.subscription = vscode.workspace.onDidChangeConfiguration((event) => {
-      if (event.affectsConfiguration("projectCreator.autoAdd") || event.affectsConfiguration("projectCreator.rootFolder")) {
+      if (
+        event.affectsConfiguration("projectCreator.autoAdd") ||
+        event.affectsConfiguration("projectCreator.rootFolder")
+      ) {
         this.start();
       }
     });
@@ -34,7 +39,9 @@ export class AutoAdd implements vscode.Disposable {
   }
 
   static enabled(): boolean {
-    return vscode.workspace.getConfiguration("projectCreator.autoAdd").get<boolean>("enabled", false);
+    return vscode.workspace
+      .getConfiguration("projectCreator.autoAdd")
+      .get<boolean>("enabled", false);
   }
 
   private stop(): void {
@@ -53,14 +60,24 @@ export class AutoAdd implements vscode.Disposable {
     try {
       this.watcher = watch(root, { recursive: true }, (_event, name) => {
         const changed = String(name ?? "").split(path.sep);
-        const inside = changed.some((part, index) => part === "node_modules" || (part === ".git" && index < changed.length - 1));
+        const inside = changed.some(
+          (part, index) =>
+            part === "node_modules" ||
+            (part === ".git" && index < changed.length - 1),
+        );
         if (!inside) {
           this.schedule(DEBOUNCE_MS);
         }
       });
-      this.watcher.on("error", (error) => this.output.appendLine(`[auto add] watching ${root} failed: ${error.message}`));
+      this.watcher.on("error", (error) =>
+        this.output.appendLine(
+          `[auto add] watching ${root} failed: ${error.message}`,
+        ),
+      );
     } catch (error) {
-      this.output.appendLine(`[auto add] cannot watch ${root}: ${error instanceof Error ? error.message : String(error)}`);
+      this.output.appendLine(
+        `[auto add] cannot watch ${root}: ${error instanceof Error ? error.message : String(error)}`,
+      );
     }
     this.schedule(delay);
   }
@@ -81,25 +98,46 @@ export class AutoAdd implements vscode.Disposable {
       const excluded = new Set(this.store.excluded());
       const added: string[] = [];
       for (const project of await findProjects(root)) {
-        if (!project.exists || project.appwrite.error || known.has(project.path) || excluded.has(project.path)) {
+        if (
+          !project.exists ||
+          project.appwrite.error ||
+          known.has(project.path) ||
+          excluded.has(project.path)
+        ) {
           continue;
         }
+        const localFolder = await discoverAppwriteLocalFolder(project.path);
+        if (localFolder !== ".") {
+          await this.store.setAppwriteFolder(project.path, localFolder);
+        }
+        const appwriteDir =
+          localFolder === "."
+            ? project.path
+            : resolveAppwriteLocalDirectory(project.path, localFolder);
+        const appwriteScan =
+          localFolder === "."
+            ? project.appwrite
+            : await scanAppwriteConfig(appwriteDir);
         await this.store.add({
           name: project.name,
           path: project.path,
           createdAt: new Date().toISOString(),
-          projectId: project.appwrite.projectId,
-          endpoint: project.appwrite.endpoint,
-          organizationId: project.appwrite.organizationId,
+          projectId: appwriteScan.projectId,
+          endpoint: appwriteScan.endpoint,
+          organizationId: appwriteScan.organizationId,
         });
         added.push(project.name);
       }
       if (added.length > 0) {
         this.onAdded();
-        void vscode.window.showInformationMessage(`Added to Project Starter: ${added.join(", ")}`);
+        void vscode.window.showInformationMessage(
+          `Added to Project Starter: ${added.join(", ")}`,
+        );
       }
     } catch (error) {
-      this.output.appendLine(`[auto add] ${error instanceof Error ? error.message : String(error)}`);
+      this.output.appendLine(
+        `[auto add] ${error instanceof Error ? error.message : String(error)}`,
+      );
     } finally {
       this.running = false;
     }

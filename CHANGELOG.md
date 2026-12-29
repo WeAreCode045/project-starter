@@ -2,6 +2,13 @@
 
 All notable changes to **Project Starter: for Appwrite & Github Projects**.
 
+## 3.7.0 — 2026-12-29
+
+### Changed
+
+- **Appwrite in a subfolder stays one project.** Scan, auto add, and linking no longer add a second list entry for a nested `appwrite.config.json` inside a Git repository. The listed project keeps the Git (or monorepo) root; **Local folder** in project details stores where the config lives, like **Repository folder** for Git.
+- Linking or scanning an Appwrite project updates the listed project so nested configs are detected and shown; CLI and align use the config folder automatically.
+
 ## 3.6.0 — 2026-12-29
 
 ### Added
