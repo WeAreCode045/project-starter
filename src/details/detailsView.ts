@@ -579,7 +579,7 @@ async function projectPage(
     ],
     true,
   );
-  return `<main><header class="page-head"><div><p class="eyebrow">Project</p>${editableTitle(settings.projectName, iconButton("dashboard", "Back to dashboard", ICONS.back, "", false))}<p class="lede">${escapeText(projectPath)}</p></div><div class="head-actions"><label class="check"><input type="checkbox" data-toggle-appwrite${plain ? " checked" : ""}> Not an Appwrite project</label>${iconButton("recheck", "Re-check the project: fill in what is missing and clear what no longer exists", ICONS.recheck)}${iconButton("openWindow", "Open in new window", ICONS.window)}${iconButton("removeProject", "Remove project…", ICONS.trash)}</div></header>${removePanel(settings, projectPath)}${tabList(
+  return `<main><header class="page-head"><div><p class="eyebrow">Project</p>${editableTitle(settings.projectName, iconButton("dashboard", "Back to dashboard", ICONS.back, "", false))}<p class="lede">${escapeText(projectPath)}</p></div><div class="head-actions"><label class="check"><input type="checkbox" data-toggle-appwrite${plain ? " checked" : ""}> Not an Appwrite project</label>${iconButton("recheck", "Re-check the project: fill in what is missing and clear what no longer exists", ICONS.recheck)}${iconButton("openWindow", "Open project", ICONS.window)}${iconButton("removeProject", "Remove project…", ICONS.trash)}</div></header>${removePanel(settings, projectPath)}${tabList(
     "tab",
     plain
       ? [["github", "GitHub"]]
@@ -696,7 +696,7 @@ function resourcePage(
   const gitFields = resource.providerRepositoryId
     ? `<hr class="divider"><h2>Git</h2>${field("Root directory", input("rootDirectory", resource.providerRootDirectory, "./"))}${group === "functions" ? field("Entrypoint", input("entrypoint", resource.entrypoint, "src/main.js")) : ""}${gitFacts(resource)}<p class="hint">This resource deploys through Git, so Git changes take effect with the next Git deployment.</p>`
     : "";
-  const header = `<header class="page-head"><div><p class="eyebrow">${kind}</p>${editableTitle(resource.name, iconButton("back", "Back", ICONS.back, "", false))}<p class="lede"><code>${escapeText(resource.id)}</code></p></div><div class="head-actions">${iconButton("openWindow", "Open in new window", ICONS.window)}${consoleUrl ? iconButton("openConsole", "Open in the Appwrite console", ICONS.console, ` data-group="${group}" data-id="${escapeAttr(resource.id)}"`) : ""}${iconButton("delete", "Delete…", ICONS.trash, ` data-group="${group}" data-id="${escapeAttr(resource.id)}"`)}</div></header>`;
+  const header = `<header class="page-head"><div><p class="eyebrow">${kind}</p>${editableTitle(resource.name, iconButton("back", "Back", ICONS.back, "", false))}<p class="lede"><code>${escapeText(resource.id)}</code></p></div><div class="head-actions">${iconButton("openWindow", "Open project", ICONS.window)}${consoleUrl ? iconButton("openConsole", "Open in the Appwrite console", ICONS.console, ` data-group="${group}" data-id="${escapeAttr(resource.id)}"`) : ""}${iconButton("delete", "Delete…", ICONS.trash, ` data-group="${group}" data-id="${escapeAttr(resource.id)}"`)}</div></header>`;
   const target = ` data-group="${group}" data-id="${escapeAttr(resource.id)}"`;
   const pull = iconButton(
     "resourcePull",

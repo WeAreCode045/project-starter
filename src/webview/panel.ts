@@ -241,11 +241,8 @@ export class ProjectWizardPanel implements WizardHost {
 
   async openProject(projectPath: string): Promise<void> {
     await vscode.commands.executeCommand(
-      "vscode.openFolder",
-      vscode.Uri.file(projectPath),
-      {
-        forceNewWindow: true,
-      },
+      "projectCreator.openProject",
+      projectPath,
     );
   }
 

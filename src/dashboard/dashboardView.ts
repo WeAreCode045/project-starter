@@ -30,9 +30,15 @@ export interface DashboardInfo {
 
 export const LINKS = {
   website: { label: "code045.nl", href: "https://code045.nl" },
-  github: { label: "github.com/WeAreCode045", href: "https://github.com/WeAreCode045" },
+  github: {
+    label: "github.com/WeAreCode045",
+    href: "https://github.com/WeAreCode045",
+  },
   support: { label: "support@code045.nl", href: "mailto:support@code045.nl" },
-  sponsor: { label: "Sponsor", href: "https://github.com/sponsors/WeAreCode045" },
+  sponsor: {
+    label: "Sponsor",
+    href: "https://github.com/sponsors/WeAreCode045",
+  },
 } as const;
 
 const ICONS = {
@@ -151,9 +157,19 @@ document.getElementById("filter").addEventListener("change", (event) => { filter
 apply();
 `;
 
-export function renderDashboard(projects: readonly DashboardProject[], info: DashboardInfo, nonce: string, cspSource: string, scan?: ScanView, prefs: { view: string; filter: string } = { view: "list", filter: "all" }, unseen = 0): string {
+export function renderDashboard(
+  projects: readonly DashboardProject[],
+  info: DashboardInfo,
+  nonce: string,
+  cspSource: string,
+  scan?: ScanView,
+  prefs: { view: string; filter: string } = { view: "list", filter: "all" },
+  unseen = 0,
+): string {
   const csp = `default-src 'none'; style-src ${cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'`;
-  const ordered = [...projects].sort((a, b) => Number(b.favourite === true) - Number(a.favourite === true));
+  const ordered = [...projects].sort(
+    (a, b) => Number(b.favourite === true) - Number(a.favourite === true),
+  );
   const cards = ordered.map(renderProject).join("");
   const scanBlock = scan ? renderScan(scan) : "";
   const body = `<main>
@@ -197,24 +213,35 @@ function renderProject(project: DashboardProject): string {
     project.git ? `<span class="badge">Git</span>` : "",
     project.appwrite ? `<span class="badge">Appwrite</span>` : "",
     project.exists ? "" : `<span class="badge warn">Folder missing</span>`,
-    project.window === "this" ? `<span class="badge open">This project</span>` : "",
-    project.window === "other" ? `<span class="badge open">Project opened in another window</span>` : "",
+    project.window === "this"
+      ? `<span class="badge open">This project</span>`
+      : "",
+    project.window === "other"
+      ? `<span class="badge open">Project opened in another window</span>`
+      : "",
   ].join("");
   const path = escapeAttr(project.path);
   const favourite = project.favourite === true;
   const archived = project.archived === true;
   const star = `<button type="button" class="secondary icon${favourite ? " on" : ""}" data-action="favourite" data-path="${path}" aria-pressed="${favourite}" title="${favourite ? "Remove from favourites" : "Add to favourites"}" aria-label="${favourite ? "Remove from favourites" : "Add to favourites"}">${ICONS.star}</button>`;
   const archive = `<button type="button" class="secondary icon${archived ? " on" : ""}" data-action="archive" data-path="${path}" aria-pressed="${archived}" title="${archived ? "Restore from archive" : "Archive"}" aria-label="${archived ? "Restore from archive" : "Archive"}">${ICONS.archive}</button>`;
-  const run = project.exists ? `<button type="button" class="link" data-action="open" data-path="${path}">Run project</button>` : "";
+  const run = project.exists
+    ? `<button type="button" class="link" data-action="open" data-path="${path}">Open project</button>`
+    : "";
   return `<li class="project" data-git="${project.git ? 1 : 0}" data-appwrite="${project.appwrite ? 1 : 0}" data-archived="${archived ? 1 : 0}"><div class="corner">${star}${archive}</div><div class="main"><div class="titlebar"><h3><button type="button" class="link" data-action="details" data-path="${path}">${escapeText(project.name)}</button></h3><div class="badges">${badges}</div></div><p class="path">${escapeText(project.path)}</p><div class="links"><button type="button" class="link" data-action="details" data-path="${path}">Project details</button>${run}</div></div></li>`;
 }
 
 function renderScan(scan: ScanView): string {
-  const rows = scan.items.map((item) => {
-    const path = escapeAttr(item.path);
-    const badges = [item.git ? "Git" : "", item.appwrite ? "Appwrite" : ""].filter(Boolean).map((badge) => `<span class="badge">${badge}</span>`).join("");
-    return `<li data-scan-item data-path="${path}" data-excluded="${item.excluded ? 1 : 0}"><label><input type="checkbox" class="pick" aria-label="Add ${escapeAttr(item.name)}"${item.excluded ? "" : " checked"}><strong>${escapeText(item.name)}</strong></label><div class="badges">${badges}</div><label><input type="checkbox" class="skip"${item.excluded ? " checked" : ""}>Exclude from future scans</label><p class="path">${escapeText(item.path)}</p></li>`;
-  }).join("");
+  const rows = scan.items
+    .map((item) => {
+      const path = escapeAttr(item.path);
+      const badges = [item.git ? "Git" : "", item.appwrite ? "Appwrite" : ""]
+        .filter(Boolean)
+        .map((badge) => `<span class="badge">${badge}</span>`)
+        .join("");
+      return `<li data-scan-item data-path="${path}" data-excluded="${item.excluded ? 1 : 0}"><label><input type="checkbox" class="pick" aria-label="Add ${escapeAttr(item.name)}"${item.excluded ? "" : " checked"}><strong>${escapeText(item.name)}</strong></label><div class="badges">${badges}</div><label><input type="checkbox" class="skip"${item.excluded ? " checked" : ""}>Exclude from future scans</label><p class="path">${escapeText(item.path)}</p></li>`;
+    })
+    .join("");
   const excludedCount = scan.items.filter((item) => item.excluded).length;
   return `<section class="scan" aria-labelledby="scan-title"><h2 id="scan-title">Projects found in ${escapeText(scan.root)}</h2>
 ${scan.items.length === 0 ? `<p class="empty">No new projects found.</p>` : `<ul>${rows}</ul>`}
@@ -223,7 +250,10 @@ ${excludedCount > 0 ? `<label><input type="checkbox" id="showExcluded">Show excl
 }
 
 function escapeText(value: string): string {
-  return value.replace(/[&<>]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[char] ?? char);
+  return value.replace(
+    /[&<>]/g,
+    (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[char] ?? char,
+  );
 }
 
 function escapeAttr(value: string): string {

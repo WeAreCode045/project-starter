@@ -2,6 +2,14 @@
 
 All notable changes to **Project Starter: for Appwrite & Github Projects**.
 
+## 3.8.0 — 2026-12-29
+
+### Changed
+
+- **Open project** replaces **Open in new window** / **Run project**: if the folder is already open in another editor window, that window is focused; if it is not open yet, you choose **This window** or **New window**. Already open in the current window does nothing.
+- **Favourites** in the project list show the same inline actions as other projects (**Project details**, **Open project**).
+- The **Align Appwrite config** button is removed from the project list (align remains in project details and notifications).
+
 ## 3.7.0 — 2026-12-29
 
 ### Changed

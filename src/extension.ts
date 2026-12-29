@@ -42,6 +42,7 @@ import {
   windowStatus,
   WindowRegistry,
 } from "./services/windowRegistry.js";
+import { openProjectWorkspace } from "./services/openProject.js";
 import { ProjectWizardPanel } from "./webview/panel.js";
 
 export function activate(context: vscode.ExtensionContext): void {
@@ -387,18 +388,7 @@ export function activate(context: vscode.ExtensionContext): void {
           return;
         }
         void store.markOpened(projectPath);
-        if (windowStatus(projectPath) === "other") {
-          void vscode.window.showInformationMessage(
-            "Project opened in another window",
-          );
-        }
-        await vscode.commands.executeCommand(
-          "vscode.openFolder",
-          vscode.Uri.file(projectPath),
-          {
-            forceNewWindow: true,
-          },
-        );
+        await openProjectWorkspace(projectPath);
       },
     ),
     vscode.commands.registerCommand(
