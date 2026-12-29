@@ -41,6 +41,10 @@ export class ProjectWizardPanel implements WizardHost {
       projectPath: string,
       folder: string,
     ) => Promise<void>,
+    private readonly onNonAppwrite: (
+      projectPath: string,
+      on: boolean,
+    ) => Promise<void>,
     private preset: WizardPreset | undefined,
   ) {
     this.accounts = new AccountStore(context);
@@ -84,6 +88,7 @@ export class ProjectWizardPanel implements WizardHost {
     preset?: WizardPreset,
     onGitFolder?: (projectPath: string, folder: string) => Promise<void>,
     onAppwriteFolder?: (projectPath: string, folder: string) => Promise<void>,
+    onNonAppwrite?: (projectPath: string, on: boolean) => Promise<void>,
   ): void {
     if (ProjectWizardPanel.current) {
       ProjectWizardPanel.current.preset = preset;
@@ -103,6 +108,7 @@ export class ProjectWizardPanel implements WizardHost {
       onCreated,
       onGitFolder ?? (async () => undefined),
       onAppwriteFolder ?? (async () => undefined),
+      onNonAppwrite ?? (async () => undefined),
       preset,
     );
   }
@@ -130,6 +136,10 @@ export class ProjectWizardPanel implements WizardHost {
     folder: string,
   ): Promise<void> {
     await this.onAppwriteFolder(projectPath, folder);
+  }
+
+  async rememberNonAppwrite(projectPath: string, on: boolean): Promise<void> {
+    await this.onNonAppwrite(projectPath, on);
   }
 
   post(message: HostToWebview): void {

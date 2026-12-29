@@ -5,13 +5,29 @@ import type { ProjectScan } from "../protocol.js";
 const MAX_PARENT_LEVELS = 8;
 const MAX_SCAN_DEPTH = 3;
 const MAX_FOUND = 200;
-const SKIPPED_FOLDERS = new Set(["node_modules", "dist", "build", "out", "vendor", "target", "__pycache__"]);
+const SKIPPED_FOLDERS = new Set([
+  "node_modules",
+  "dist",
+  "build",
+  "out",
+  "vendor",
+  "target",
+  "__pycache__",
+]);
 
 /** Whether a folder itself holds a Git repository and/or an appwrite.config.json. */
-export async function detectKinds(folder: string): Promise<{ git: boolean; appwrite: boolean }> {
+export async function detectKinds(
+  folder: string,
+): Promise<{ git: boolean; appwrite: boolean }> {
   const [git, appwrite] = await Promise.all([
-    stat(path.join(folder, ".git")).then(() => true, () => false),
-    stat(path.join(folder, "appwrite.config.json")).then((info) => info.isFile(), () => false),
+    stat(path.join(folder, ".git")).then(
+      () => true,
+      () => false,
+    ),
+    stat(path.join(folder, "appwrite.config.json")).then(
+      (info) => info.isFile(),
+      () => false,
+    ),
   ]);
   return { git, appwrite };
 }
@@ -35,9 +51,16 @@ export async function findProjects(root: string): Promise<ProjectScan[]> {
   };
 
   const listChildDirectories = async (folder: string): Promise<string[]> => {
-    const entries = await readdir(folder, { withFileTypes: true }).catch(() => []);
+    const entries = await readdir(folder, { withFileTypes: true }).catch(
+      () => [],
+    );
     return entries
-      .filter((entry) => entry.isDirectory() && !entry.name.startsWith(".") && !SKIPPED_FOLDERS.has(entry.name))
+      .filter(
+        (entry) =>
+          entry.isDirectory() &&
+          !entry.name.startsWith(".") &&
+          !SKIPPED_FOLDERS.has(entry.name),
+      )
       .sort((left, right) => left.name.localeCompare(right.name))
       .map((entry) => path.join(folder, entry.name));
   };
@@ -60,6 +83,9 @@ export async function findProjects(root: string): Promise<ProjectScan[]> {
     return [];
   }
   await visit(root, 0);
+  if (found.length === 0) {
+    add(root);
+  }
   return Promise.all(found.map((folder) => scanProjectFolder(folder)));
 }
 
@@ -70,13 +96,31 @@ export async function scanProjectFolder(folder: string): Promise<ProjectScan> {
     exists: false,
     name: path.basename(folder),
     git: { found: false, root: "", remote: "", branch: "" },
-    appwrite: { found: false, error: "", projectId: "", projectName: "", endpoint: "", organizationId: "", sites: 0, functions: 0 },
+    appwrite: {
+      found: false,
+      error: "",
+      projectId: "",
+      projectName: "",
+      endpoint: "",
+      organizationId: "",
+      sites: 0,
+      functions: 0,
+    },
   };
   if (!path.isAbsolute(folder) || !(await isDirectory(folder))) {
     return empty;
   }
-  const [git, appwrite] = await Promise.all([scanGit(folder), scanAppwrite(folder)]);
-  return { path: folder, exists: true, name: appwrite.projectName || empty.name, git, appwrite };
+  const [git, appwrite] = await Promise.all([
+    scanGit(folder),
+    scanAppwrite(folder),
+  ]);
+  return {
+    path: folder,
+    exists: true,
+    name: appwrite.projectName || empty.name,
+    git,
+    appwrite,
+  };
 }
 
 async function scanGit(folder: string): Promise<ProjectScan["git"]> {
@@ -130,7 +174,16 @@ export async function scanAppwriteConfig(
 }
 
 async function scanAppwrite(folder: string): Promise<ProjectScan["appwrite"]> {
-  const result: ProjectScan["appwrite"] = { found: false, error: "", projectId: "", projectName: "", endpoint: "", organizationId: "", sites: 0, functions: 0 };
+  const result: ProjectScan["appwrite"] = {
+    found: false,
+    error: "",
+    projectId: "",
+    projectName: "",
+    endpoint: "",
+    organizationId: "",
+    sites: 0,
+    functions: 0,
+  };
   let text: string;
   try {
     text = await readFile(path.join(folder, "appwrite.config.json"), "utf8");
@@ -141,9 +194,13 @@ async function scanAppwrite(folder: string): Promise<ProjectScan["appwrite"]> {
   try {
     const parsed = JSON.parse(text) as Record<string, unknown>;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return { ...result, error: "appwrite.config.json does not contain an object." };
+      return {
+        ...result,
+        error: "appwrite.config.json does not contain an object.",
+      };
     }
-    const read = (key: string): string => (typeof parsed[key] === "string" ? parsed[key] : "");
+    const read = (key: string): string =>
+      typeof parsed[key] === "string" ? parsed[key] : "";
     return {
       ...result,
       projectId: read("projectId"),
@@ -159,5 +216,8 @@ async function scanAppwrite(folder: string): Promise<ProjectScan["appwrite"]> {
 }
 
 async function isDirectory(target: string): Promise<boolean> {
-  return stat(target).then((info) => info.isDirectory(), () => false);
+  return stat(target).then(
+    (info) => info.isDirectory(),
+    () => false,
+  );
 }

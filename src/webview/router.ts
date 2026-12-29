@@ -35,12 +35,8 @@ import {
   connectionId,
   isCloudEndpoint,
 } from "../services/endpoint.js";
-import { discoverAppwriteLocalFolder } from "../services/appwriteRoot.js";
-import {
-  findProjects,
-  scanAppwriteConfig,
-  scanProjectFolder,
-} from "../services/projectScan.js";
+import { resolveListedProjectMetadata } from "../services/listProjectEntry.js";
+import { findProjects, scanProjectFolder } from "../services/projectScan.js";
 import {
   clearFolder,
   describeFolder,
@@ -116,6 +112,7 @@ export interface WizardHost extends AccountsHost {
   pickGitRepositoryFolder(basePath: string): Promise<string | undefined>;
   rememberGitFolder(projectPath: string, folder: string): Promise<void>;
   rememberAppwriteFolder(projectPath: string, folder: string): Promise<void>;
+  rememberNonAppwrite(projectPath: string, on: boolean): Promise<void>;
   openProject(projectPath: string): Promise<void>;
   openAccounts(): void;
 }
@@ -659,42 +656,25 @@ async function importProjects(
   let count = 0;
   let last = "";
   for (const folder of folders) {
-    const scan = await scanProjectFolder(folder);
-    if (!scan.exists) {
-      host.post({
-        type: "failed",
-        message: `The folder ${folder} does not exist.`,
-      });
+    const resolved = await resolveListedProjectMetadata(folder);
+    if (!resolved.ok) {
+      host.post({ type: "failed", message: resolved.message });
       return;
     }
-    if (scan.appwrite.error) {
-      host.post({
-        type: "failed",
-        message: `${folder}: ${scan.appwrite.error}`,
-      });
-      return;
+    const { entry } = resolved;
+    if (entry.appwriteLocalFolder !== ".") {
+      await host.rememberAppwriteFolder(entry.path, entry.appwriteLocalFolder);
     }
-    const localFolder = await discoverAppwriteLocalFolder(scan.path);
-    if (localFolder !== ".") {
-      await host.rememberAppwriteFolder(scan.path, localFolder);
-    }
-    const appwriteDir =
-      localFolder === "."
-        ? scan.path
-        : resolveAppwriteLocalDirectory(scan.path, localFolder);
-    const appwrite =
-      localFolder === "."
-        ? scan.appwrite
-        : await scanAppwriteConfig(appwriteDir);
     await host.rememberCreatedProject({
-      name: scan.name,
-      path: scan.path,
-      projectId: appwrite.projectId,
-      endpoint: appwrite.endpoint,
-      organizationId: appwrite.organizationId,
+      name: entry.name,
+      path: entry.path,
+      projectId: entry.projectId,
+      endpoint: entry.endpoint,
+      organizationId: entry.organizationId,
     });
+    await host.rememberNonAppwrite(entry.path, !entry.linkedAppwrite);
     count += 1;
-    last = scan.path;
+    last = entry.path;
   }
   host.post({ type: "imported", projectPath: last, count });
 }
@@ -881,6 +861,9 @@ async function runCreate(
       endpoint: created.endpoint,
       organizationId: created.organizationId,
     });
+    if (request.appwrite.mode === "skip") {
+      await host.rememberNonAppwrite(created.projectPath, true);
+    }
     if (request.git.mode !== "none") {
       await host.rememberGitFolder(
         created.projectPath,

@@ -155,6 +155,7 @@ export function activate(context: vscode.ExtensionContext): void {
       preset,
       (path, folder) => store.setGitFolder(path, folder),
       (path, folder) => store.setAppwriteFolder(path, folder),
+      (path, on) => store.setNonAppwrite(path, on),
     );
   };
   const openAdd = async (

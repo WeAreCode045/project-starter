@@ -2,6 +2,12 @@
 
 All notable changes to **Project Starter: for Appwrite & Github Projects**.
 
+## 3.8.1 — 2026-12-29
+
+### Fixed
+
+- **Existing local project** and scan can add a folder that has no `appwrite.config.json` and no Git repository. Those projects are marked as **Not an Appwrite project** automatically. Creating a project from scratch without Appwrite does the same. If a scan finds no Git or Appwrite projects inside a folder, the folder itself can still be added.
+
 ## 3.8.0 — 2026-12-29
 
 ### Changed

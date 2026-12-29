@@ -278,7 +278,7 @@ function renderFoundProjects(session: WizardSession): HTMLElement {
   section.append(
     el("p", {
       className: "hint",
-      text: `${found.projects.length} project(s) found in ${found.root}. Folders with a Git repository or an appwrite.config.json count as a project.`,
+      text: `${found.projects.length} project(s) found in ${found.root}. Projects usually have a Git repository or an appwrite.config.json; if none were found, the chosen folder itself is listed so you can still add it.`,
     }),
   );
   const list = el("ul", { className: "scan-list" });

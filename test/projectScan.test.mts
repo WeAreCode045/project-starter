@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { discoverAppwriteLocalFolder } from "../src/services/appwriteRoot.ts";
+import { resolveListedProjectMetadata } from "../src/services/listProjectEntry.ts";
 import {
   detectKinds,
   findProjects,
@@ -104,6 +105,22 @@ test("discoverAppwriteLocalFolder finds a config below the Git root", async () =
     await discoverAppwriteLocalFolder(path.join(root, "mono")),
     "backend",
   );
+});
+
+test("a plain folder without Git or Appwrite can still be listed for import", async () => {
+  const folder = await temp();
+  await writeFile(path.join(folder, "readme.txt"), "plain project\n");
+  const resolved = await resolveListedProjectMetadata(folder);
+  assert.equal(resolved.ok, true);
+  if (!resolved.ok) {
+    return;
+  }
+  assert.equal(resolved.entry.path, folder);
+  assert.equal(resolved.entry.linkedAppwrite, false);
+  assert.equal(resolved.entry.linkedGit, false);
+  const found = await findProjects(folder);
+  assert.equal(found.length, 1);
+  assert.equal(found[0]?.path, folder);
 });
 
 test("nested Appwrite configs inside a Git project are not separate projects", async () => {

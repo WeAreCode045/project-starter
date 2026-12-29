@@ -4,6 +4,7 @@ import * as vscode from "vscode";
 import { detectProjectKinds } from "../services/appwriteRoot.js";
 import { findProjects } from "../services/projectScan.js";
 import type { ProjectScan } from "../protocol.js";
+import { resolveListedProjectMetadata } from "../services/listProjectEntry.js";
 import type { CreatedProjectStore } from "../sidebar/projectTree.js";
 import { notificationLog } from "../monitor/notificationLog.js";
 import { windowStatus } from "../services/windowRegistry.js";
@@ -158,14 +159,26 @@ export class DashboardPanel {
     for (const project of this.found) {
       await this.store.setExcluded(project.path, toExclude.has(project.path));
       if (toAdd.has(project.path) && !toExclude.has(project.path)) {
+        const resolved = await resolveListedProjectMetadata(project.path);
+        if (!resolved.ok) {
+          continue;
+        }
+        const { entry } = resolved;
+        if (entry.appwriteLocalFolder !== ".") {
+          await this.store.setAppwriteFolder(
+            entry.path,
+            entry.appwriteLocalFolder,
+          );
+        }
         await this.store.add({
-          name: project.name,
-          path: project.path,
+          name: entry.name,
+          path: entry.path,
           createdAt: new Date().toISOString(),
-          projectId: project.appwrite.projectId,
-          endpoint: project.appwrite.endpoint,
-          organizationId: project.appwrite.organizationId,
+          projectId: entry.projectId,
+          endpoint: entry.endpoint,
+          organizationId: entry.organizationId,
         });
+        await this.store.setNonAppwrite(entry.path, !entry.linkedAppwrite);
       }
     }
     this.found = [];

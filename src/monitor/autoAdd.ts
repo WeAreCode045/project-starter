@@ -2,9 +2,8 @@ import { watch, type FSWatcher } from "node:fs";
 import path from "node:path";
 import * as vscode from "vscode";
 import { getRootFolder } from "../services/rootFolder.js";
-import { discoverAppwriteLocalFolder } from "../services/appwriteRoot.js";
-import { resolveAppwriteLocalDirectory } from "../shared/projectPaths.js";
-import { findProjects, scanAppwriteConfig } from "../services/projectScan.js";
+import { resolveListedProjectMetadata } from "../services/listProjectEntry.js";
+import { findProjects } from "../services/projectScan.js";
 import type { CreatedProjectStore } from "../sidebar/projectTree.js";
 
 const DEBOUNCE_MS = 4000;
@@ -106,27 +105,27 @@ export class AutoAdd implements vscode.Disposable {
         ) {
           continue;
         }
-        const localFolder = await discoverAppwriteLocalFolder(project.path);
-        if (localFolder !== ".") {
-          await this.store.setAppwriteFolder(project.path, localFolder);
+        const resolved = await resolveListedProjectMetadata(project.path);
+        if (!resolved.ok) {
+          continue;
         }
-        const appwriteDir =
-          localFolder === "."
-            ? project.path
-            : resolveAppwriteLocalDirectory(project.path, localFolder);
-        const appwriteScan =
-          localFolder === "."
-            ? project.appwrite
-            : await scanAppwriteConfig(appwriteDir);
+        const { entry } = resolved;
+        if (entry.appwriteLocalFolder !== ".") {
+          await this.store.setAppwriteFolder(
+            entry.path,
+            entry.appwriteLocalFolder,
+          );
+        }
         await this.store.add({
-          name: project.name,
-          path: project.path,
+          name: entry.name,
+          path: entry.path,
           createdAt: new Date().toISOString(),
-          projectId: appwriteScan.projectId,
-          endpoint: appwriteScan.endpoint,
-          organizationId: appwriteScan.organizationId,
+          projectId: entry.projectId,
+          endpoint: entry.endpoint,
+          organizationId: entry.organizationId,
         });
-        added.push(project.name);
+        await this.store.setNonAppwrite(entry.path, !entry.linkedAppwrite);
+        added.push(entry.name);
       }
       if (added.length > 0) {
         this.onAdded();
